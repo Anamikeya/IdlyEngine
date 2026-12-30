@@ -5,6 +5,7 @@
 #include <box3d/constants.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -1268,16 +1269,18 @@ struct Ignored {
 	b3BodyId body = b3_nullBodyId;
 	bool has_body = false;
 	std::uint64_t user_key = 0;
+	std::span<const std::uint64_t> user_keys;
 
 	Ignored() = default;
 	Ignored(const RayFilter& filter, const std::vector<std::uint64_t>& keys) noexcept
-		: body_keys(&keys), body(decode(filter.ignore_body)), has_body(!filter.ignore_body.is_null()), user_key(filter.ignore_user_key)
+		: body_keys(&keys), body(decode(filter.ignore_body)), has_body(!filter.ignore_body.is_null()), user_key(filter.ignore_user_key),
+		  user_keys(filter.ignore_user_keys)
 	{
 	}
 
 	bool contains(b3ShapeId shape) const
 	{
-		if (!has_body && user_key == 0) {
+		if (!has_body && user_key == 0 && user_keys.empty()) {
 			return false;
 		}
 		const b3BodyId id = b3Shape_GetBody(shape);
@@ -1285,7 +1288,8 @@ struct Ignored {
 			return true;
 		}
 		const auto index = static_cast<std::size_t>(id.index1);
-		return user_key != 0 && index < body_keys->size() && (*body_keys)[index] == user_key;
+		const std::uint64_t key = index < body_keys->size() ? (*body_keys)[index] : 0;
+		return key != 0 && (key == user_key || std::find(user_keys.begin(), user_keys.end(), key) != user_keys.end());
 	}
 };
 
@@ -1455,6 +1459,156 @@ float PhysicsWorld::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 tr
 	sink.ignore = Ignored(filter, impl_->body_keys);
 	const b3Capsule mover = to_b3(capsule);
 	return b3World_CastMover(impl_->world, b3ToPos(to_b3(origin)), &mover, to_b3(translation), query, &MoverQuery::filter, &sink);
+}
+
+namespace {
+
+// Whether anything solid touches the shape round `proxy`, whose points are relative to `origin`.
+bool overlaps(b3WorldId world, Vec3 origin, const b3ShapeProxy& proxy, const RayFilter& filter, const std::vector<std::uint64_t>& body_keys)
+{
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	struct Overlap {
+		Ignored ignore;
+		bool found = false;
+		static bool report(b3ShapeId shape, void* context)
+		{
+			auto& self = *static_cast<Overlap*>(context);
+			// Stopped, Box3D still asks about the bodies of the other types, so what was found stays found.
+			self.found = self.found || (!b3Shape_IsSensor(shape) && !self.ignore.contains(shape));
+			return !self.found;
+		}
+	} sink{Ignored(filter, body_keys)};
+	b3World_OverlapShape(world, b3ToPos(to_b3(origin)), &proxy, query, &Overlap::report, &sink);
+	return sink.found;
+}
+
+// The same of one body as if it stood at `pose`.
+bool overlaps_body(b3BodyId id, const Pose& pose, Quat rotation, Vec3 origin, const b3ShapeProxy& proxy, const RayFilter& filter)
+{
+	if (!b3Body_IsEnabled(id)) {
+		return false;
+	}
+	// Relative to the origin, as Box3D asks its own overlap query.
+	const b3Transform place{b3Sub(to_b3(pose.position), to_b3(origin)), to_b3(rotation)};
+	std::vector<b3ShapeId> shapes(static_cast<std::size_t>(b3Body_GetShapeCount(id)));
+	b3Body_GetShapes(id, shapes.data(), static_cast<int>(shapes.size()));
+	return std::any_of(shapes.begin(), shapes.end(), [&](b3ShapeId shape) {
+		const b3Filter own = b3Shape_GetFilter(shape);
+		if (b3Shape_IsSensor(shape) || (own.categoryBits & filter.mask_bits) == 0 || (own.maskBits & filter.category_bits) == 0) {
+			return false;
+		}
+		switch (b3Shape_GetType(shape)) {
+		case b3_sphereShape: {
+			const b3Sphere sphere = b3Shape_GetSphere(shape);
+			return b3OverlapSphere(&sphere, place, &proxy);
+		}
+		case b3_capsuleShape: {
+			const b3Capsule other = b3Shape_GetCapsule(shape);
+			return b3OverlapCapsule(&other, place, &proxy);
+		}
+		case b3_hullShape:
+			return b3OverlapHull(b3Shape_GetHull(shape), place, &proxy);
+		case b3_meshShape: {
+			const b3Mesh mesh = b3Shape_GetMesh(shape);
+			return b3OverlapMesh(&mesh, place, &proxy);
+		}
+		default:
+			return true; // No collider is built as another shape.
+		}
+	});
+}
+
+std::array<b3Vec3, 8> corners(Quat turn, Vec3 half)
+{
+	const b3Quat q = to_b3(turn);
+	std::array<b3Vec3, 8> out;
+	for (std::size_t i = 0; i < out.size(); ++i) {
+		out[i] = b3RotateVector(q, {i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z});
+	}
+	return out;
+}
+
+bool valid_box(const Pose& box, Vec3 half, Quat& turn) noexcept
+{
+	return is_finite(box.position) && normalized(box.rotation, turn) && is_finite_positive(half.x) && is_finite_positive(half.y) && is_finite_positive(half.z);
+}
+
+} // namespace
+
+bool PhysicsWorld::overlap_capsule(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	if (!valid() || !is_finite(origin) || !valid_capsule(capsule)) {
+		return true;
+	}
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	return overlaps(impl_->world, origin, {ends, 2, capsule.radius}, filter, impl_->body_keys);
+}
+
+bool PhysicsWorld::overlap_capsule_with(BodyHandle body, const Pose& pose, Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	const b3BodyId id = decode(body);
+	Quat rotation;
+	if (!valid() || !impl_->owns(id) || !is_finite(origin) || !valid_capsule(capsule) || !is_finite(pose.position) || !normalized(pose.rotation, rotation)) {
+		return true;
+	}
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	return overlaps_body(id, pose, rotation, origin, {ends, 2, capsule.radius}, filter);
+}
+
+std::vector<std::pair<BodyHandle, std::uint64_t>> PhysicsWorld::touched_by(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter) const
+{
+	struct Touched {
+		Ignored ignore;
+		const std::vector<std::uint64_t>* keys;
+		std::vector<std::pair<BodyHandle, std::uint64_t>> out;
+		static bool report(b3ShapeId shape, void* context)
+		{
+			auto& self = *static_cast<Touched*>(context);
+			if (b3Shape_IsSensor(shape) || self.ignore.contains(shape)) {
+				return true;
+			}
+			const b3BodyId id = b3Shape_GetBody(shape);
+			const BodyHandle body = encode(id);
+			if (std::none_of(self.out.begin(), self.out.end(), [&](const auto& known) { return known.first == body; })) {
+				const auto index = static_cast<std::size_t>(id.index1);
+				self.out.emplace_back(body, index < self.keys->size() ? (*self.keys)[index] : 0);
+			}
+			return true;
+		}
+	} sink{Ignored(filter, impl_->body_keys), &impl_->body_keys, {}};
+	if (!valid() || !is_finite(origin) || !valid_capsule(capsule)) {
+		return {};
+	}
+	b3QueryFilter query = b3DefaultQueryFilter();
+	query.categoryBits = filter.category_bits;
+	query.maskBits = filter.mask_bits;
+	const b3Vec3 ends[2] = {to_b3(capsule.a), to_b3(capsule.b)};
+	const b3ShapeProxy proxy{ends, 2, capsule.radius};
+	b3World_OverlapShape(impl_->world, b3ToPos(to_b3(origin)), &proxy, query, &Touched::report, &sink);
+	return std::move(sink.out);
+}
+
+bool PhysicsWorld::overlap_box(const Pose& box, Vec3 half_extents, const RayFilter& filter) const
+{
+	Quat turn;
+	if (!valid() || !valid_box(box, half_extents, turn)) {
+		return true;
+	}
+	const auto points = corners(turn, half_extents);
+	return overlaps(impl_->world, box.position, {points.data(), int(points.size()), 0.0f}, filter, impl_->body_keys);
+}
+
+bool PhysicsWorld::overlap_box_with(BodyHandle body, const Pose& pose, const Pose& box, Vec3 half_extents, const RayFilter& filter) const
+{
+	const b3BodyId id = decode(body);
+	Quat rotation, turn;
+	if (!valid() || !impl_->owns(id) || !valid_box(box, half_extents, turn) || !is_finite(pose.position) || !normalized(pose.rotation, rotation)) {
+		return true;
+	}
+	const auto points = corners(turn, half_extents);
+	return overlaps_body(id, pose, rotation, box.position, {points.data(), int(points.size()), 0.0f}, filter);
 }
 
 namespace {

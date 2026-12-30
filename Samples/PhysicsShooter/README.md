@@ -13,13 +13,14 @@ Beside the start, through the west wall, is a vault, made with Lua scripts: its 
 west wing, the one on the pillar and the enemy walking nearest the start, have fallen. Inside, press E at the green
 button for 300 points and 20 more seconds, once.
 
+The engine's Horde template is a copy of this folder too. A project made from it starts with `horde_arena.scene`: the same arena
+without targets, crates or patrolling enemies, where you hold out for five minutes against zombies from four spawners.
+
 ## Running it
 
-In the editor: **Project... > Open Physics Shooter sample**, then **Play**, then click the view. Or start it directly:
-
-```powershell
-build-m4-windows-msvc-release\bin\engine_editor.exe --sample
-```
+In a project made from a template, open that project (**File > Open Project...**), then **Play**, then click the view; its
+`AGENTS.md` has the commands. The engine's own sample is opened with **File > Open Physics Shooter Sample**, or by starting
+`engine_editor.exe --sample`; what you change there changes the engine's files.
 
 | Input | Action |
 |---|---|
@@ -44,9 +45,11 @@ them.
 | Path | What |
 |---|---|
 | `physics_shooter.scene` | The arena, targets, player and rules, as behaviors on entities |
+| `horde_arena.scene` | The arena with four zombie spawners and no targets, five minutes to survive: where the Horde template starts (`tools/make_horde_arena.py` writes it) |
 | `stress_test.scene` | The arena with ten enemies in view and ten fountains keeping 5,000 particles alive, for performance runs |
 | `script_stress.scene` | The arena with 500 small cubes overhead, each moved up and down by `Mover.lua`: 502 scripts with the vault's two, for measuring what scripts cost (Milestone 6) |
 | `lighting_test.scene` | Metallic, rough, non-metal, textured and transparent surfaces, for checking lighting |
+| `Tests/scripts.test`, `scripts.scene` | Script tests of the vault's button and gate and of the pickup, in a small scene of their own (`tools/make_test_scene.py` writes it): `engine_player.exe --test .`. See the engine's `docs/SCRIPT_TESTS.md` |
 | `Assets/materials/` | Material assets, editable in the Material Editor |
 | `Assets/Scripts/` | Lua scripts (Milestone 6): the vault's `Gate` and `Button`, and `Mover`, `Pickup` and `BonusZone`, which play the same as the C++ behaviors of those names. See `docs/SCRIPTING.md` |
 | `Assets/effects/` | Particle effects gameplay fires (sparks, muzzle flash, crate and footstep dust, glass slivers), editable in the Effect Editor. Their templates sit below the floor |

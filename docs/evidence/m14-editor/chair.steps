@@ -1,0 +1,16 @@
+# The slice's gate: the same scene with a chair that is a plain model (no INTERACT record), standing free.
+run Window.Interactions
+click Row.Chair
+run Viewport.FocusSelected
+capture 7_plain.ppm
+click Interactions.Make.Seat
+expect undo_step=Make|Interactive
+expect object_problems=0
+click Interactions.Preview.sit
+expect preview_phase=stays
+click Interactions.Point.seat
+capture 8_made.ppm
+run Viewport.Top
+drag Gizmo.Center 0 8
+expect undo_step=Move|Point|seat|of|chair
+capture 9_fitted_from_above.ppm

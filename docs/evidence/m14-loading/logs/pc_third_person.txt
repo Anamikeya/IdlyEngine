@@ -1,0 +1,300 @@
+# run 1: the rest of the PC took 10 % of the processor just before
+startup_ms 567.043
+loading_first_picture_ms 444.321
+loading_game_picture_ms 567.024
+loading_pictures 5
+loading_longest_ms 42.5527
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 38.3345 42.5527 27.5837 0.1027 14.1292 0.7933 12.2364 3.9286 1.9978 2.054 3.8856 1.9891 4.0782 0.3904
+19:35:02.732 info   Loaded Scenes/level.scene in 560 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 2: the rest of the PC took 8 % of the processor just before
+startup_ms 581.655
+loading_first_picture_ms 462.082
+loading_game_picture_ms 581.649
+loading_pictures 6
+loading_longest_ms 42.5392
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.0691 42.5392 27.5847 0.1131 9.5041 2.757 2.4224 12.0701 1.9118 2.0031 2.0002 1.985 2.0008 1.9992 2.062
+19:35:32.789 info   Loaded Scenes/level.scene in 573 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 3: the rest of the PC took 8 % of the processor just before
+startup_ms 591.776
+loading_first_picture_ms 468.5
+loading_game_picture_ms 591.765
+loading_pictures 5
+loading_longest_ms 42.4471
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 38.7649 42.4471 29.5625 0.1312 12.359 0.3702 13.9341 2.0253 4.0802 1.7823 2.0094 2.0783 4.0548 1.8624
+19:36:02.752 info   Loaded Scenes/level.scene in 585 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 4: the rest of the PC took 9 % of the processor just before
+startup_ms 554.121
+loading_first_picture_ms 435.304
+loading_game_picture_ms 554.115
+loading_pictures 6
+loading_longest_ms 42.1759
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.7283 42.1759 27.1711 0.1211 8.3589 4.2559 0.4179 12.0123 2.4125 3.5932 2.031 2.0265 3.9822 0.3646 3.781
+19:36:32.653 info   Loaded Scenes/level.scene in 544 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 5: the rest of the PC took 7 % of the processor just before
+startup_ms 553.08
+loading_first_picture_ms 431.255
+loading_game_picture_ms 553.068
+loading_pictures 6
+loading_longest_ms 43.3684
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.0837 43.3684 26.4707 0.0958 7.8476 6.9467 0.3783 12.0782 3.8057 1.9541 2.0435 2.0182 1.9461 1.968 2.031
+19:37:02.333 info   Loaded Scenes/level.scene in 546 ms: 21 assets in 14 steps, the longest 43 ms (reading); longest asset 43 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 6: the rest of the PC took 8 % of the processor just before
+startup_ms 549.808
+loading_first_picture_ms 431.491
+loading_game_picture_ms 549.802
+loading_pictures 6
+loading_longest_ms 42.2508
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.6854 42.2508 26.9854 0.0967 9.3402 2.9526 0.3143 13.9245 1.9852 1.9726 1.9986 1.6213 3.9224 0.2627 3.7582
+19:37:40.417 info   Loaded Scenes/level.scene in 541 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 7: the rest of the PC took 9 % of the processor just before
+startup_ms 549.409
+loading_first_picture_ms 428.132
+loading_game_picture_ms 549.402
+loading_pictures 6
+loading_longest_ms 42.5143
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.0898 42.5143 27.4123 0.1007 9.2695 4.8834 0.3298 11.9845 3.9504 2.0201 1.9559 2.0295 2.0962 2.1646 1.7375
+19:38:18.207 info   Loaded Scenes/level.scene in 538 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 8: the rest of the PC took 9 % of the processor just before
+startup_ms 575.787
+loading_first_picture_ms 455.736
+loading_game_picture_ms 575.775
+loading_pictures 6
+loading_longest_ms 42.6809
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.1371 42.6809 28.1607 0.1218 7.4011 4.5377 0.4365 13.7759 1.9477 2.0627 2.0314 1.9947 1.9816 2.0037 2.2058
+19:38:56.114 info   Loaded Scenes/level.scene in 568 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 9: the rest of the PC took 8 % of the processor just before
+startup_ms 555.288
+loading_first_picture_ms 435.594
+loading_game_picture_ms 555.282
+loading_pictures 6
+loading_longest_ms 42.9265
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.4511 42.9265 27.2228 0.1005 10.1597 2.8276 0.3412 11.964 2.0054 3.9379 1.5532 2.2109 3.8477 0.3311 3.2309
+19:39:42.190 info   Loaded Scenes/level.scene in 546 ms: 21 assets in 12 steps, the longest 43 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 10: the rest of the PC took 11 % of the processor just before
+startup_ms 561.852
+loading_first_picture_ms 440.292
+loading_game_picture_ms 561.842
+loading_pictures 6
+loading_longest_ms 42.936
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.8667 42.936 28.2604 0.113 7.3733 5.0005 0.3356 13.5513 1.9078 2.0218 2.0302 3.9754 2.0587 2.1095 3.8791
+19:40:12.119 info   Loaded Scenes/level.scene in 555 ms: 21 assets in 13 steps, the longest 43 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 11: the rest of the PC took 8 % of the processor just before
+startup_ms 659.347
+loading_first_picture_ms 535.797
+loading_game_picture_ms 659.336
+loading_pictures 6
+loading_longest_ms 44.8134
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.7256 44.8134 27.5658 0.1038 9.289 5.0418 0.4592 13.6942 1.9818 1.9352 4.0534 2.1167 1.8484 1.9431 2.1166
+19:40:42.105 info   Loaded Scenes/level.scene in 652 ms: 21 assets in 14 steps, the longest 45 ms (reading); longest asset 44 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 12: the rest of the PC took 9 % of the processor just before
+startup_ms 548.816
+loading_first_picture_ms 427.722
+loading_game_picture_ms 548.807
+loading_pictures 6
+loading_longest_ms 42.1115
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.8168 42.1115 27.8637 0.102 9.3564 4.8341 0.3888 11.985 2.0729 3.8666 1.9951 2.0056 1.9823 2.4077 3.6103
+19:41:12.013 info   Loaded Scenes/level.scene in 538 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 13: the rest of the PC took 8 % of the processor just before
+startup_ms 563.981
+loading_first_picture_ms 443.848
+loading_game_picture_ms 563.967
+loading_pictures 5
+loading_longest_ms 42.7732
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.943 42.7732 27.1685 0.1161 13.1185 0.3694 13.8055 1.8882 2.0097 2.1877 3.7421 2.1162 2.1642 1.7471
+19:41:41.894 info   Loaded Scenes/level.scene in 557 ms: 21 assets in 12 steps, the longest 43 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 14: the rest of the PC took 7 % of the processor just before
+startup_ms 604.095
+loading_first_picture_ms 446.576
+loading_game_picture_ms 604.084
+loading_pictures 6
+loading_longest_ms 73.1698
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 73.1698 42.4399 27.0487 0.0955 7.7422 7.0121 0.3385 13.8739 1.9959 4.0259 1.898 1.9842 1.9878 4.0523 0.293
+19:42:11.922 info   Loaded Scenes/level.scene in 597 ms: 21 assets in 14 steps, the longest 73 ms (reading); longest asset 72 ms, model models/Mannequin.glb; the run started in 4 ms
+# run 15: the rest of the PC took 7 % of the processor just before
+startup_ms 559.691
+loading_first_picture_ms 439.192
+loading_game_picture_ms 559.677
+loading_pictures 5
+loading_longest_ms 42.2201
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 38.7025 42.2201 27.1368 0.1134 12.3114 0.4281 14.5718 2.083 1.6952 1.9797 3.0327 1.6127 3.5449 1.5478
+19:42:41.710 info   Loaded Scenes/level.scene in 552 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 16: the rest of the PC took 8 % of the processor just before
+startup_ms 560.29
+loading_first_picture_ms 438.963
+loading_game_picture_ms 560.284
+loading_pictures 6
+loading_longest_ms 42.6592
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 38.1565 42.6592 27.8072 0.0982 9.8078 2.7924 0.3932 14.2814 1.7036 2.014 1.9422 4.06 0.3193 3.6674 1.9513
+19:43:11.414 info   Loaded Scenes/level.scene in 552 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 17: the rest of the PC took 8 % of the processor just before
+startup_ms 555.998
+loading_first_picture_ms 435.162
+loading_game_picture_ms 555.985
+loading_pictures 5
+loading_longest_ms 42.4363
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.1614 42.4363 27.9661 0.1029 13.1559 0.3978 13.7525 2.4223 3.5657 0.3996 3.5979 1.9852 1.9938 1.9562
+19:43:41.081 info   Loaded Scenes/level.scene in 549 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 18: the rest of the PC took 7 % of the processor just before
+startup_ms 552.06
+loading_first_picture_ms 432.281
+loading_game_picture_ms 552.053
+loading_pictures 6
+loading_longest_ms 43.2003
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.9449 43.2003 27.0554 0.0966 9.7641 2.7113 2.4252 12.0376 1.9628 4.0298 1.9289 2.0189 2.0137 2.078 3.9855
+19:44:10.868 info   Loaded Scenes/level.scene in 543 ms: 21 assets in 12 steps, the longest 43 ms (reading); longest asset 43 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 19: the rest of the PC took 8 % of the processor just before
+startup_ms 560.839
+loading_first_picture_ms 441.14
+loading_game_picture_ms 560.829
+loading_pictures 5
+loading_longest_ms 42.0804
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.4063 42.0804 28.4249 0.1199 12.6569 0.3402 13.8517 1.8239 2.0516 2.0337 1.9469 3.9597 0.3929 3.5838
+19:44:40.723 info   Loaded Scenes/level.scene in 553 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 20: the rest of the PC took 7 % of the processor just before
+startup_ms 545.768
+loading_first_picture_ms 427.151
+loading_game_picture_ms 545.762
+loading_pictures 6
+loading_longest_ms 42.3046
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.5869 42.3046 27.0437 0.0954 9.8601 2.7197 2.434 12.0443 1.9346 2.0176 1.9924 2.0123 2.0173 2.1686 3.8234
+19:45:10.627 info   Loaded Scenes/level.scene in 537 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 21: the rest of the PC took 8 % of the processor just before
+startup_ms 556.312
+loading_first_picture_ms 437.105
+loading_game_picture_ms 556.301
+loading_pictures 6
+loading_longest_ms 41.8528
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.5681 41.8528 27.5302 0.1372 8.1893 4.9184 0.3876 13.9853 1.8875 1.9525 2.125 3.8926 1.9859 1.9904 2.0988
+19:45:40.316 info   Loaded Scenes/level.scene in 549 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 41 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 22: the rest of the PC took 6 % of the processor just before
+startup_ms 578.609
+loading_first_picture_ms 424.542
+loading_game_picture_ms 578.603
+loading_pictures 6
+loading_longest_ms 71.6697
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 71.6697 41.5277 27.8659 0.1181 10.0742 2.8052 0.4265 13.9977 1.9114 2.0195 4.088 1.8544 2.068 1.9791 1.9798
+19:46:09.982 info   Loaded Scenes/level.scene in 570 ms: 21 assets in 13 steps, the longest 71 ms (reading); longest asset 71 ms, model models/Mannequin.glb; the run started in 5 ms
+# run 23: the rest of the PC took 12 % of the processor just before
+startup_ms 639.327
+loading_first_picture_ms 515.505
+loading_game_picture_ms 639.321
+loading_pictures 6
+loading_longest_ms 42.6547
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 39.091 42.6547 26.8401 0.0983 9.0817 6.0504 0.3616 13.5818 1.9104 2.402 3.6768 1.9287 1.9676 2.0433 2.0437
+19:46:39.787 info   Loaded Scenes/level.scene in 629 ms: 21 assets in 15 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 24: the rest of the PC took 9 % of the processor just before
+startup_ms 568.142
+loading_first_picture_ms 447.642
+loading_game_picture_ms 568.131
+loading_pictures 6
+loading_longest_ms 41.848
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.9831 41.848 26.8699 0.0978 7.4799 7.2103 0.4223 13.7376 1.924 1.8978 4.0647 0.6165 2.2858 1.981 1.991
+19:47:09.650 info   Loaded Scenes/level.scene in 561 ms: 21 assets in 14 steps, the longest 42 ms (reading); longest asset 41 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 25: the rest of the PC took 8 % of the processor just before
+startup_ms 558.226
+loading_first_picture_ms 438.095
+loading_game_picture_ms 558.221
+loading_pictures 6
+loading_longest_ms 42.5105
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.4096 42.5105 27.6085 0.131 9.7561 2.7101 2.5109 12.02 1.9106 2.0979 5.957 0.3551 3.626 0.3084 3.703
+19:47:39.486 info   Loaded Scenes/level.scene in 549 ms: 21 assets in 12 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 26: the rest of the PC took 13 % of the processor just before
+startup_ms 603.403
+loading_first_picture_ms 447.58
+loading_game_picture_ms 603.398
+loading_pictures 6
+loading_longest_ms 72.6949
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 72.6949 42.6078 28.3567 0.1216 9.3304 2.7057 2.463 12.0038 2.0526 3.9758 1.9058 1.9993 2.0825 4.0885 1.8662
+19:48:09.387 info   Loaded Scenes/level.scene in 595 ms: 21 assets in 12 steps, the longest 72 ms (reading); longest asset 71 ms, model models/Mannequin.glb; the run started in 4 ms
+# run 27: the rest of the PC took 7 % of the processor just before
+startup_ms 570.822
+loading_first_picture_ms 447.149
+loading_game_picture_ms 570.816
+loading_pictures 6
+loading_longest_ms 46.0978
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.9949 46.0978 27.5017 0.1204 10.0128 2.9394 0.374 13.8929 1.9261 1.992 1.9996 2.1054 2.1648 3.8304 1.9591
+19:48:39.012 info   Loaded Scenes/level.scene in 562 ms: 21 assets in 12 steps, the longest 46 ms (reading); longest asset 46 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 28: the rest of the PC took 7 % of the processor just before
+startup_ms 562.142
+loading_first_picture_ms 442.276
+loading_game_picture_ms 562.129
+loading_pictures 6
+loading_longest_ms 42.6913
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.0836 42.6913 27.0706 0.099 8.0033 4.9054 0.3786 14.0148 0.3401 4.5071 0.3804 3.6269 1.9987 1.9966 2.0039
+19:49:08.849 info   Loaded Scenes/level.scene in 555 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms
+# run 29: the rest of the PC took 10 % of the processor just before
+startup_ms 542.908
+loading_first_picture_ms 422.382
+loading_game_picture_ms 542.897
+loading_pictures 6
+loading_longest_ms 42.4711
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 37.2568 42.4711 27.6481 0.1355 8.0879 4.916 0.3361 12.1654 3.962 1.8304 1.9624 4.0793 2.0061 1.9379 1.9298
+19:49:38.642 info   Loaded Scenes/level.scene in 536 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 5 ms
+# run 30: the rest of the PC took 11 % of the processor just before
+startup_ms 550.253
+loading_first_picture_ms 428.072
+loading_game_picture_ms 550.244
+loading_pictures 6
+loading_longest_ms 42.5062
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 36.66 42.5062 27.0156 0.1223 11.0482 4.8199 0.3891 13.9945 2.0272 1.8864 2.1379 3.8703 0.2939 3.7063 0.2879
+19:50:08.425 info   Loaded Scenes/level.scene in 539 ms: 21 assets in 13 steps, the longest 42 ms (reading); longest asset 42 ms, clips for models/Mannequin.glb from models/Mannequin.glb; the run started in 4 ms

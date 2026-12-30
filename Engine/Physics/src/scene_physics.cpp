@@ -488,6 +488,7 @@ struct ScenePhysics::Impl {
 	std::map<std::uint64_t, std::uint64_t> piece_bodies;
 	// Entities whose bodies a character mover moves (set_character).
 	std::set<EntityId> characters;
+	std::set<EntityId> left_out; // leave_out.
 	// Where Mesh and Hull colliders' triangles come from (Milestone 10).
 	GeometrySource geometry;
 	BoundsSource model_bounds;
@@ -882,7 +883,7 @@ struct ScenePhysics::Impl {
 	RayFilter ray_filter(const RaycastFilter& filter)
 	{
 		catch_up();
-		RayFilter ray{filter.category, filter.mask, {}, 0};
+		RayFilter ray{filter.category, filter.mask, {}, 0, filter.beside};
 		if (const auto* ignored = find(filter.ignore)) {
 			ray.ignore_body = ignored->handle;
 		}
@@ -890,6 +891,30 @@ struct ScenePhysics::Impl {
 			ray.ignore_user_key = filter.ignore;
 		}
 		return ray;
+	}
+
+	// Whether what was moved in the scene since the last sync, `but` and `beside` apart, is in the way where it goes: the world
+	// still has it where it was.
+	template <typename Touches> bool moved_into(const Scene& scene, EntityId but, std::span<const EntityId> beside, const Touches& touches) const
+	{
+		if (!scene_moves || !scene_moves->of(scene)) {
+			return false;
+		}
+		for (const EntityId id : scene_moves->worlds) {
+			const auto* e = id == but || std::find(beside.begin(), beside.end(), id) != beside.end() ? nullptr : find(id);
+			if (!e || !world.is_valid(e->handle)) {
+				continue;
+			}
+			const auto now = scene.world_transform(id);
+			if (!now || (e->synced_world && e->synced_world->matrix == now->matrix)) {
+				continue;
+			}
+			const auto d = decompose(*now);
+			if (d && touches(e->handle, to_pose(*d))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// Dynamic bodies publish world poses as local transforms; that needs a rigid, uniformly scaled
@@ -983,6 +1008,12 @@ struct ScenePhysics::Impl {
 		const auto parent = scene.parent_of(id);
 		if (!parent) {
 			destroy_body(e);
+			return;
+		}
+		if (left_out.contains(id)) {
+			destroy_body(e);
+			e.dirty = true;
+			e.synced_world.reset();
 			return;
 		}
 		if (!e.authoring_issue.empty()) {
@@ -1619,6 +1650,17 @@ void ScenePhysics::set_character(EntityId entity, bool character)
 	}
 }
 
+void ScenePhysics::leave_out(EntityId entity, bool out)
+{
+	if (out ? !impl_->left_out.insert(entity).second : impl_->left_out.erase(entity) == 0) {
+		return;
+	}
+	if (auto* e = impl_->find(entity)) {
+		e->dirty = true;
+		impl_->due.push_back(entity);
+	}
+}
+
 std::optional<MoverCapsule> ScenePhysics::character_capsule(EntityId entity) const
 {
 	const auto* e = impl_->find(entity);
@@ -1646,6 +1688,104 @@ float ScenePhysics::cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 tr
 {
 	const RayFilter query = impl_->ray_filter(filter);
 	return impl_->world.cast_mover(origin, capsule, translation, query);
+}
+
+bool ScenePhysics::character_fits(const Scene& scene, EntityId entity, Vec3 origin, std::span<const EntityId> beside) const
+{
+	auto capsule = character_capsule(entity);
+	if (!capsule) {
+		return false;
+	}
+	capsule->radius = std::max(capsule->radius - fit_tolerance, 0.5f * capsule->radius);
+	const RayFilter query = impl_->ray_filter({~std::uint64_t{0}, ~(ragdoll_category | debris_category), entity, beside});
+	return !impl_->world.overlap_capsule(origin, *capsule, query) && !impl_->moved_into(scene, entity, beside, [&](BodyHandle body, const Pose& pose) {
+		return impl_->world.overlap_capsule_with(body, pose, origin, *capsule, query);
+	});
+}
+
+bool ScenePhysics::box_free(const Scene& scene, const Pose& box, Vec3 half_extents, std::span<const EntityId> beside) const
+{
+	const RayFilter query = impl_->ray_filter({~std::uint64_t{0}, ~debris_category, 0, beside});
+	return !impl_->world.overlap_box(box, half_extents, query) && !impl_->moved_into(scene, 0, beside, [&](BodyHandle body, const Pose& pose) {
+		return impl_->world.overlap_box_with(body, pose, box, half_extents, query);
+	});
+}
+
+float ScenePhysics::depth_in(EntityId entity, const WorldTransform& world, EntityId character) const
+{
+	const auto* e = impl_->find(entity);
+	const auto capsule = character_capsule(character);
+	const auto* body = impl_->find(character);
+	const auto d = decompose(world);
+	if (!e || !impl_->world.is_valid(e->handle) || !capsule || !body || !d) {
+		return 0;
+	}
+	const auto at = impl_->world.body_pose(body->handle);
+	if (!at) {
+		return 0;
+	}
+	const auto touches = [&](float less) {
+		MoverCapsule thinner = *capsule;
+		thinner.radius -= less;
+		return impl_->world.overlap_capsule_with(e->handle, to_pose(*d), at.value().position, thinner, {});
+	};
+	float in = 0.001f, out = 0.95f * capsule->radius;
+	if (!touches(in)) {
+		return 0;
+	}
+	while (out - in > 0.0005f) {
+		const float middle = 0.5f * (in + out);
+		(touches(middle) ? in : out) = middle;
+	}
+	return in;
+}
+
+std::vector<ScenePhysics::InSolid> ScenePhysics::capsule_in(const Scene& scene, Vec3 a, Vec3 b, float radius, const RaycastFilter& filter) const
+{
+	std::vector<InSolid> out;
+	const RayFilter query = impl_->ray_filter(filter);
+	const MoverCapsule capsule{{}, {b.x - a.x, b.y - a.y, b.z - a.z}, radius};
+	// A little wider than asked: a part on its way is by now elsewhere than its body.
+	MoverCapsule wider = capsule;
+	wider.radius += 0.05f;
+	for (const auto& [body, key] : impl_->world.touched_by(a, wider, query)) {
+		const auto pose = impl_->world.body_pose(body);
+		if (key == 0 || !pose) {
+			continue;
+		}
+		Pose stands = pose.value();
+		if (const auto* e = impl_->find(key); e && e->handle == body) {
+			const auto now = scene.world_transform(key);
+			if (const auto d = now ? decompose(*now) : std::nullopt) {
+				stands = to_pose(*d);
+			}
+		}
+		const auto touches = [&](float less) {
+			MoverCapsule thinner = capsule;
+			thinner.radius -= less;
+			return impl_->world.overlap_capsule_with(body, stands, a, thinner, query);
+		};
+		float in = 0.001f, beyond = radius;
+		if (radius <= in || !touches(in)) {
+			continue;
+		}
+		if (touches(radius - 0.0005f)) {
+			in = radius;
+		} else {
+			while (beyond - in > 0.0005f) {
+				const float middle = 0.5f * (in + beyond);
+				(touches(middle) ? in : beyond) = middle;
+			}
+		}
+		const auto known = std::find_if(out.begin(), out.end(), [&](const InSolid& i) { return i.entity == key; });
+		if (known == out.end()) {
+			out.push_back({key, in});
+		} else {
+			known->depth = std::max(known->depth, in);
+		}
+	}
+	std::sort(out.begin(), out.end(), [](const InSolid& x, const InSolid& y) { return x.depth != y.depth ? x.depth > y.depth : x.entity < y.entity; });
+	return out;
 }
 
 bool ScenePhysics::apply_impulse(EntityId entity, Vec3 impulse, Vec3 world_point)

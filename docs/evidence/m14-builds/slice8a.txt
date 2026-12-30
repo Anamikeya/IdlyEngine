@@ -1,0 +1,17 @@
+Milestone 14, slice 8a, 2026-12-30: the final code. All .cpp files of Engine, Tests and Games touched, then built in the working folders (not from empty ones).
+Windows (build-m8-windows-msvc-release, MSVC, Release, GNS on): 257 sources compiled, 0 lines with the word warning in the log.
+Android (build-m8-android-arm64, arm64, Release): 177 sources compiled, 0 lines with the word warning. Not run on the phone.
+After the review (interaction_choice.h and .cpp, one test) what depends on them was built again: 102 sources on Windows, 41 on Android, again 0 lines with the word warning.
+What follows is of that code.
+
+ctest --test-dir build-m8-windows-msvc-release -j 8 --output-on-failure:
+100% tests passed, 0 tests failed out of 1867
+Total Test time (real) = 113.05 sec
+
+APKs, bytes, the package inside:
+  DeadSignal.apk 32863894 com.gameengine.deadsignal
+  District.apk 29259409 com.gameengine.district
+  FullRoom.apk 244921999 com.gameengine.district
+  PhysicsShooter.apk 38532751 com.gameengine.physicsshooter
+  Room.apk 21968529 com.gameengine.room
+  ThirdPerson.apk 21952142 com.gameengine.thirdperson

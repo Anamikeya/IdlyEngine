@@ -1,0 +1,44 @@
+# Tests of Button.lua, Gate.lua and Pickup.lua, in a small scene of their own (tools/make_test_scene.py). From this
+# project's folder:
+#
+#   engine_player.exe --test
+#
+# The player starts at z = 12 and looks along -z: the ammunition lies at z = 8, the button hangs at z = 1, 2 m of reach
+# round it, and the gate stands across the way at z = -4. The engine's docs/SCRIPT_TESTS.md has every check there is.
+
+test "E at the button opens the gate, for 300 points"
+scene "Tests/scripts.scene"
+tick 1-125: hold MoveForward                       # 5 m/s: to within reach
+tick 130: expect "Player" near "Button" within 2 m
+tick 130: expect "Gate" script opened is no
+tick 140: press Interact
+tick 140: expect "Button" script presses is 1
+tick 140: expect "Gate" script opened is yes
+tick 140: expect game score is 300
+tick 140: expect "Gate" near 0 4.5 -4 within 0.01 m within 130 ticks
+
+test "E out of reach does nothing"
+scene "Tests/scripts.scene"
+tick 30: press Interact
+tick 30-90: expect "Gate" script opened is no
+tick 90: expect "Button" script presses is 0
+
+test "A closed gate stops the player and an open one does not"
+scene "Tests/scripts.scene"
+tick 1-300: hold MoveForward
+tick 240: expect "Player" z above -3.9             # stopped at the gate
+tick 240: press Interact                           # too far from the button now
+tick 300: expect "Gate" script opened is no
+tick 301-360: hold MoveBack
+tick 361: press Interact
+tick 500-700: hold MoveForward
+tick 700: expect "Player" z below -5               # through
+
+test "The ammunition is collected once and then gone"
+scene "Tests/scripts.scene"
+tick 1: expect "Ammo" exists
+tick 1: expect game reserve is 150
+tick 1-60: hold MoveForward
+tick 30: expect "Ammo" is gone within 40 ticks
+tick 80: expect game reserve is 195
+tick 80: expect game last_event is "Ammo collected"

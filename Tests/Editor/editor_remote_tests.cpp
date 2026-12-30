@@ -13,6 +13,7 @@
 #include <engine/editor/PropertyMeta.hpp>
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/gameplay/game.h>
+#include <engine/remote/guide.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/png.h>
@@ -45,6 +46,10 @@ struct FakeHost final : RemoteHost {
 	MessageLog lines;
 	CommandRegistry *commands = nullptr;
 	bool is_busy = false;
+	std::optional<DrawnMemory> drawn; // What a renderer would say; none without one.
+	std::optional<DrawnMemory> drawn_memory() const override { return drawn; }
+	std::string script_with_changes; // What the Script Editor holds unsaved.
+	std::string unsaved_script() const override { return script_with_changes; }
 	std::function<bool()> busy_when; // Also busy while this says so (a drag in the session, say).
 	std::vector<std::filesystem::path> documents;
 	const MessageLog *messages() const override { return &lines; }
@@ -117,6 +122,29 @@ std::uint64_t count(const Json &value) { return std::uint64_t(value.as_integer()
 
 // ---- The read tools ----
 
+// Milestone 14, slice T3: a client of the pipe itself gets the guide too, with no project open and in Play, and nothing changes by it.
+ENGINE_TEST(the_editor_answers_the_guide_as_the_relay_does)
+{
+	EditorSession s;
+	RemoteHost host;
+	RemoteTools tools(s, host);
+	const auto asked = [&](const std::string &about) {
+		const auto result = tools.call("guide", about.empty() ? Json::object() : Json::object({{"about", about}}));
+		ENGINE_CHECK(!result.is_error);
+		ENGINE_REQUIRE(result.content.size() == 1);
+		ENGINE_CHECK_EQ(result.content[0].text, remote::guide::answer(about, package::program_folder()));
+		return result.content[0].text;
+	};
+	ENGINE_CHECK(mentions(asked(""), "- `triggers`: "));
+	const auto steps = s.commands().undo_size();
+	ENGINE_REQUIRE(s.play());
+	ENGINE_CHECK(mentions(asked("engine.game.win"), "`engine.game.win()`"));
+	ENGINE_CHECK(mentions(asked("phisics"), "The nearest topics:\n- `physics`: "));
+	ENGINE_CHECK(mentions(asked("nonsense word"), "No topic is near it. All of them:\n- `basics`: "));
+	s.stop();
+	ENGINE_CHECK_EQ(s.commands().undo_size(), steps);
+}
+
 ENGINE_TEST(editor_status_says_what_is_open)
 {
 	Editor e;
@@ -133,6 +161,40 @@ ENGINE_TEST(editor_status_says_what_is_open)
 	ENGINE_CHECK_EQ(status.find("selection")->size(), std::size_t(1));
 	ENGINE_CHECK(status.find("history")->find("latest")->size() >= 1); // "Load Scene".
 	ENGINE_CHECK(status.find("tools_ready")->size() >= 8);
+}
+
+// Milestone 14, slice 0: what the assets take, and more of it where there is a renderer.
+ENGINE_TEST(editor_status_counts_the_memory_of_the_assets)
+{
+	Editor e;
+	const auto alone = e.call("editor_status");
+	const auto *memory = alone.find("memory");
+	ENGINE_REQUIRE(memory != nullptr);
+	ENGINE_CHECK_EQ(count(*memory->find("decoded_assets")), std::uint64_t(e.s.content().held_bytes().total()));
+	ENGINE_CHECK(memory->find("gpu") == nullptr);
+	DrawnMemory drawn;
+	drawn.gpu.texture_bytes = 100;
+	drawn.gpu.mesh_bytes = 20;
+	drawn.gpu.target_bytes = 3;
+	drawn.gpu.other_bytes = 4;
+	drawn.formats.bc5 = true;
+	const auto bottle = e.s.content().database()->find("models/WaterBottle.glb");
+	ENGINE_REQUIRE(bottle.has_value());
+	drawn.largest.push_back({bottle->id, assets::AssetType::Mesh, 90});
+	e.host.drawn = drawn;
+	const auto status = e.call("editor_status");
+	memory = status.find("memory");
+	ENGINE_REQUIRE(memory != nullptr && memory->find("largest") != nullptr);
+	ENGINE_CHECK_EQ(count(*memory->find("gpu")), std::uint64_t(127));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_textures")), std::uint64_t(100));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_meshes")), std::uint64_t(20));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_targets")), std::uint64_t(3));
+	ENGINE_CHECK_EQ(count(*memory->find("gpu_other")), std::uint64_t(4));
+	ENGINE_REQUIRE(memory->find("largest")->size() == 1);
+	const auto &first = memory->find("largest")->items().front();
+	ENGINE_CHECK_EQ(first.find("asset")->as_string(), std::string("models/WaterBottle.glb"));
+	ENGINE_CHECK_EQ(count(*first.find("bytes")), std::uint64_t(90));
+	ENGINE_CHECK(mentions(memory->find("texture_formats")->as_string(), "BC5 yes"));
 }
 
 ENGINE_TEST(scene_entities_pages_and_filters)
@@ -164,6 +226,14 @@ ENGINE_TEST(scene_entities_pages_and_filters)
 		for (const auto &c : entity.find("components")->items()) has = has || c.as_string() == "camera";
 		ENGINE_CHECK(has);
 	}
+	// An interactive object says so (Milestone 14).
+	ENGINE_CHECK_EQ(count(*e.call("scene_entities", "{\"component\":\"interact\"}").find("total")), std::uint64_t(0));
+	ENGINE_REQUIRE(e.s.execute(commands::SetInteract{all.front().id, InteractComponent{{5, "chair.object"}, "chair", {}, {}}}));
+	const auto objects = e.call("scene_entities", "{\"component\":\"interact\"}");
+	ENGINE_REQUIRE(objects.find("entities")->size() == 1);
+	const auto &object = objects.find("entities")->items().front();
+	ENGINE_CHECK_EQ(count(*object.find("id")), std::uint64_t(all.front().id));
+	ENGINE_CHECK_EQ(object.find("components")->items().back().as_string(), std::string("interact"));
 	// By name, in any case.
 	const auto &named = all.front().name;
 	std::string upper = named;
@@ -482,11 +552,11 @@ ENGINE_TEST(assets_list_filters_by_every_asset_type)
 	ENGINE_REQUIRE(allowed != nullptr);
 	std::vector<std::string> names;
 	for (const auto &name : allowed->items()) names.emplace_back(name.as_string());
-	for (int t = 0; t <= int(assets::AssetType::AnimGraph); ++t) {
+	for (int t = 0; t <= int(assets::AssetType::Object); ++t) {
 		const std::string name = assets::to_string(assets::AssetType(t));
 		ENGINE_CHECK(std::count(names.begin(), names.end(), name) == 1);
 	}
-	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::AnimGraph) + 1));
+	ENGINE_CHECK_EQ(names.size(), std::size_t(int(assets::AssetType::Object) + 1));
 
 	// An animation graph is listed under its type and described.
 	const auto folder = scratch("animgraph");
@@ -1407,6 +1477,78 @@ ENGINE_TEST(command_run_refuses_quitting_files_layout_keymap_and_typing)
 	ENGINE_CHECK((*list.find("commands"))[0].find("command_run")->as_string().starts_with("refused"));
 	// One that is allowed runs as one step named after it.
 	one_step(e, "command_run", Json::object({{"id", "Create.Cube"}}), "MCP: Cube");
+}
+
+// Milestone 14, slice T1: the project's script tests over MCP, in games of their own.
+ENGINE_TEST(tests_run_leaves_the_scene_its_history_and_play_alone)
+{
+	Editor e;
+	const auto floor = e.find("Floor");
+	e.call("entity_set", args(Json::object({{"id", std::uint64_t(floor)}, {"name", "Ground"}})));
+	const auto scene_now = [&] {
+		std::ostringstream out;
+		ENGINE_REQUIRE(static_cast<bool>(write_scene(out, e.s.scene().snapshot())));
+		return out.str();
+	};
+	const auto scene = scene_now();
+	const auto history = e.s.history_names();
+	const auto all = e.call("tests_run");
+	ENGINE_CHECK(count(*all.find("passed")) == 4 && count(*all.find("failed")) == 0 && count(*all.find("errors")) == 0 && count(*all.find("of")) == 4);
+	ENGINE_CHECK(!all.find("next_cursor"));
+	// The renamed floor is not saved, and the answer says that the tests did not see it.
+	ENGINE_REQUIRE(all.find("unsaved") && all.find("unsaved")->size() == 1);
+	ENGINE_CHECK(mentions((*all.find("unsaved"))[0].as_string(), "the open scene"));
+	ENGINE_CHECK(mentions(all.find("unsaved_note")->as_string(), "as saved"));
+	ENGINE_CHECK(scene_now() == scene && e.s.history_names() == history && e.s.dirty() && !e.s.play_session());
+	ENGINE_CHECK(mentions(e.host.lines.entries().back().text, "MCP: Ran 4 tests: 4 passed"));
+	// In Play: the user's run stands where it stood.
+	ENGINE_REQUIRE(e.s.play());
+	for (int i = 0; i < 20; ++i) e.s.update(EditorSession::fixed_step);
+	const auto ticks = e.s.runtime_ticks();
+	const auto state = remote::to_json(e.call("game_state"));
+	ENGINE_CHECK(count(*e.call("tests_run", "{\"only\":[\"E out of reach does nothing\"]}").find("passed")) == 1);
+	ENGINE_CHECK(e.s.play_session() && e.s.runtime_ticks() == ticks);
+	ENGINE_CHECK_EQ(remote::to_json(e.call("game_state")), state);
+	e.s.stop();
+	ENGINE_CHECK(scene_now() == scene && e.s.history_names() == history);
+	// A name that is none, with the nearest; and it waits for a busy user, as it holds the editor still.
+	ENGINE_CHECK(mentions(e.refused("tests_run", "{\"only\":[\"Tests/script.test\"]}"), "did you mean \"Tests/scripts.test\"?"));
+	e.host.is_busy = true;
+	ENGINE_CHECK(mentions(e.refused("tests_run"), "busy"));
+}
+
+ENGINE_TEST(tests_run_says_what_failed_and_goes_on_where_it_stopped)
+{
+	const auto folder = scratch("tests_run");
+	{
+		Editor e(folder, nullptr);
+		const auto none = e.call("tests_run");
+		ENGINE_CHECK(count(*none.find("of")) == 0 && mentions(none.find("note")->as_string(), "has no tests"));
+		const auto write = [&](const char *file, const char *text) {
+			std::filesystem::create_directories((folder / file).parent_path());
+			std::ofstream(folder / file, std::ios::binary | std::ios::trunc) << text;
+		};
+		write("Game.project", "ENGINE_PROJECT 1\nname \"Small\"\nstart_scene \"main.scene\"\n");
+		write("main.scene", "ENGINE_SCENE 8 2 1\nENTITY 1 0 \"Box\" 0 0 0 0 0 0 1 1 1 1\nCOMPONENTS 0\n");
+		write("Tests/box.test", "test \"one\"\ntick 1: expect \"Box\" exists\ntest \"two\"\ntick 3: expect \"Box\" x is 1\ntest \"three\"\ntick 1: expect \"Bix\" exists\n");
+		e.host.script_with_changes = "Scripts/Lamp.lua";
+		const auto all = e.call("tests_run");
+		ENGINE_CHECK(count(*all.find("passed")) == 1 && count(*all.find("failed")) == 1 && count(*all.find("errors")) == 1);
+		const Json &two = (*(*all.find("tests"))[1].find("problems"))[0], &three = (*(*all.find("tests"))[2].find("problems"))[0];
+		ENGINE_CHECK_EQ(remote::to_json(two), std::string("{\"kind\":\"check\",\"line\":4,\"tick\":3,\"expected\":\"\\\"Box\\\" x is 1\",\"actual\":\"it was 0\"}"));
+		ENGINE_CHECK(three.find("kind")->as_string() == "mistake" && count(*three.find("line")) == 6);
+		ENGINE_CHECK(mentions((*all.find("unsaved"))[0].as_string(), "Scripts/Lamp.lua, in the user's Script Editor"));
+		// With no time left after the first, one test a call.
+		e.tools.tests_time = std::chrono::milliseconds(0);
+		const auto first = e.call("tests_run");
+		ENGINE_CHECK(first.find("tests")->size() == 1 && count(*first.find("next_cursor")) == 1);
+		const auto second = e.call("tests_run", "{\"cursor\":1}");
+		ENGINE_CHECK((*second.find("tests"))[0].find("name")->as_string() == "two" && count(*second.find("next_cursor")) == 2);
+		const auto last = e.call("tests_run", "{\"cursor\":2}");
+		ENGINE_CHECK(last.find("tests")->size() == 1 && !last.find("next_cursor"));
+		ENGINE_CHECK(mentions(e.refused("tests_run", "{\"cursor\":3}"), "no test at cursor 3"));
+	}
+	std::filesystem::remove_all(folder);
 }
 
 ENGINE_TEST(a_change_waits_while_the_user_drags_then_reports_busy)

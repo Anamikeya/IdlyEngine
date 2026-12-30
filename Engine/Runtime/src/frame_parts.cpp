@@ -79,7 +79,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
     }
     for (const auto &text : looks.problems) problem(text);
     // Where things attached to a joint are drawn. Most scenes have none, and then nothing is worked out.
-    const bool attached = looks.attached;
+    const bool attached = looks.attached || view.holding();
     std::map<EntityId, const EntityRecord *> by_id;
     if (attached || !options.debris.empty())
         for (const auto &e : entities) by_id.emplace(e.id, &e);

@@ -44,6 +44,32 @@ struct CharacterState {
 	bool jumped = false, stepped = false; // In the last tick.
 };
 
+// ---- Held and guided characters (Milestone 14, Game::hold_character and walk_character_to) ----
+
+// One rule for facing, whichever kind the character is: radians about +Y, 0 towards +Z, a quarter turn towards +X. A
+// camera's yaw is the other way round: 0 looks down -Z.
+[[nodiscard]] double facing_of_view(double view_yaw) noexcept;
+[[nodiscard]] double view_of_facing(double facing) noexcept;
+
+// Where a character stands: the point under it, at the height of its capsule's lowest point, and where it faces.
+struct CharacterPlace {
+	physics::Vec3 feet;
+	double facing = 0;
+};
+
+// One tick's way of a held body towards a place, in a straight line and through anything: at most `speed` m/s and
+// `turn_rate` rad/s, exactly there at the end; infinity is at once.
+struct HeldPose {
+	physics::Vec3 position;
+	double facing = 0;
+	bool arrived = false;
+};
+[[nodiscard]] HeldPose step_held(physics::Vec3 position, double facing, physics::Vec3 to, double to_facing, double speed, double turn_rate, double dt) noexcept;
+
+// How fast to walk with `left` m to go, in m/s: `speed`, less near the end, so that braking at half the acceleration stops
+// there and no tick passes it.
+[[nodiscard]] double approach_speed(double left, double speed, double acceleration, double dt) noexcept;
+
 class CharacterMover {
 public:
 	explicit CharacterMover(CharacterSettings settings = {}, double yaw = 0);
@@ -57,6 +83,13 @@ public:
 	// the next tick finds the ground. A respawn uses it, so a fall's speed is not carried to the start. The host moves
 	// the body there itself (the next tick starts from the position it is given).
 	void teleport(physics::Vec3 position);
+
+	// One tick of being held (Milestone 14) in place of tick(): nothing is asked of the physics, it is where it is told.
+	// It counts as grounded, and `velocity` is how it moved, so a graph fed by it stands or walks. Its yaw follows
+	// `facing` unless it keeps its facing (settings().turn).
+	void hold(physics::Vec3 position, physics::Vec3 velocity, double facing);
+	// Let go at `position`: at rest, no jump kept, and on the ground if there is any within snap_distance, else in the air.
+	void let_go(physics::ScenePhysics& physics, EntityId self, physics::Vec3 position);
 
 	[[nodiscard]] const CharacterState& state() const noexcept { return state_; }
 	[[nodiscard]] const CharacterSettings& settings() const noexcept { return settings_; }

@@ -14,6 +14,15 @@
 // The copy keeps every asset's ID (the .meta files go with it), so the template's scenes still find their assets. It
 // leaves out what belongs to one person or one build: Saved/, build folders, .git and *.scene.editor files. Its
 // Game.project is given the new name, this engine's release and the template's ID.
+//
+// Every new project also gets what an assistant needs to start (Milestone 14, slice T2), from one place for all templates:
+//   <engine>/Templates/Starter/      a folder without a Template.txt, so not a template itself. Its files are copied; one
+//                                    named *.in loses that ending and has these words filled in: @NAME@ and @TEMPLATE@,
+//                                    @ABOUT@ (the template's description), @PLAYER@ and @EDITOR@ (how PowerShell starts
+//                                    engine_player and engine_editor), @DOCS@ (the engine's docs folder)
+//   <engine>/docs/lua/engine.lua     as EngineApi/engine.lua, the functions a script can call
+// They are read before the project is made: one that is missing makes no project. A file the template has itself is kept as it is. None of this is packed into a game: a pack holds only scenes and what
+// they use from Assets.
 #include <engine/core/Result.hpp>
 
 #include <filesystem>
@@ -30,6 +39,7 @@ struct ProjectTemplate {
 	std::filesystem::path picture; // Empty when it has none.
 	int order = 100;
 	std::string start_scene; // Empty: the copied project's own.
+	std::filesystem::path starter; // Templates/Starter; empty when the templates' folder has none.
 };
 
 // The templates in `folder`, in their order then by name. One that cannot be read is left out, and why goes to
@@ -45,7 +55,8 @@ std::string project_name_problem(const std::string &name);
 //
 // A template may carry a .mcp.json for Claude Code (Milestone 10) whose server starts `"command": "engine_mcp.exe"`,
 // found on PATH. Given `mcp_relay`, the full path of this engine's engine_mcp.exe (the editor passes the one beside
-// itself), the copy's .mcp.json names that file instead, so the new project's MCP server starts wherever it is made.
+// itself), the copy's .mcp.json names that file instead, so the new project's MCP server starts wherever it is made. The
+// player and the editor in AGENTS.md's commands are then those beside it; without it they are names looked for on PATH.
 Result<std::filesystem::path> create_project_from_template(const ProjectTemplate &, const std::filesystem::path &parent, const std::string &name,
                                                            const std::filesystem::path &mcp_relay = {});
 

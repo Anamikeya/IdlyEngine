@@ -1,0 +1,12 @@
+ENGINE_ANIMGRAPH 1
+# How the proof's person walks about. Walk_Loop's own pace is 1.1 m/s (its standing foot, measured): up to there it is alone.
+# At the person's 1.5 m/s a tenth of the jog is mixed in, at the 2.6 with Shift a third.
+param speed float 0 from character.speed
+blend 0.2
+start idle
+state idle clip "Idle_Loop"
+state move blend1d speed sync 1
+point move 1.1 "Walk_Loop"
+point move 5.5 "Jog_Fwd_Loop"
+transition idle move when speed > 0.15
+transition move idle when speed <= 0.15

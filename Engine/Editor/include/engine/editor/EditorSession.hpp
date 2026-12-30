@@ -127,8 +127,31 @@ struct FinishedPackage {
     Result<package::PackageReport> result = fail(ErrorCode::InvalidState, "Not packaged");
     std::vector<std::string> problems; // Every problem of the plan, when it had any; result names the first few.
     std::vector<package::ScriptFindings> script_findings; // The checker's advice on the packaged scripts; it stops nothing.
+    std::vector<std::string> notes; // Advice on the project besides, as two actions on one key (Milestone 14).
     bool cancelled = false;            // Cancel stopped it, and the folder is as it was.
 };
+
+// ---- Interactive objects (Milestone 14, slice 5a) ----
+// A point or a place of an object: `name` in its file.
+struct SpotRef {
+    EntityId object = 0; // The entity with the INTERACT record.
+    std::string name;
+    bool place = false;
+    bool operator==(const SpotRef &) const = default;
+};
+// What a model is made into without a word typed (make_object). Its file is a start: its points are then dragged to fit.
+enum class ObjectStarter { Seat, Carry, Switch };
+// How a preview has an entity in place of how the scene has it.
+struct StandIn {
+    bool shown = true;
+    WorldTransform world;
+    renderer::Pose pose; // Null: it has none.
+};
+using StandIns = std::map<EntityId, StandIn>;
+// The child of an object that a part of its file is, or itself for `self`; 0 for none.
+EntityId object_part(const Scene &, EntityId object, const assets::ObjectData &, std::string_view part);
+// The nearest entity at or above this one that is an interactive object or a character; 0 for none.
+EntityId interactive_above(const Scene &, EntityId);
 
 // Single owner thread. This owns the actual scene, never a competing authoring model.
 //
@@ -153,6 +176,7 @@ class EditorSession {
     std::string play_start_name_;
     std::string play_game_name_; // game_name(), read when Play starts.
     std::shared_ptr<const gameplay::InputBindings> play_input_;
+    std::optional<std::array<double, 3>> play_highlight_; // The project's, read when Play starts.
     std::string physics_error_; // Last runtime physics failure; Play is paused when one occurs.
     std::uint64_t play_sessions_ = 0;
     SimulationTiming timing_, timing_before_run_; // The second as the last Play began.
@@ -211,6 +235,25 @@ class EditorSession {
     std::map<assets::AssetId, assets::MaterialData> material_drafts_;
     // The same for particle effects in the Effect Editor.
     std::map<assets::AssetId, assets::EffectData> effect_drafts_;
+    // The same for the object file whose point is being dragged.
+    std::map<assets::AssetId, std::shared_ptr<const assets::ObjectData>> object_drafts_;
+    std::uint64_t objects_revision_ = 1;
+    // When the object files the shown scene uses, and those they are based on, were last written.
+    std::map<assets::AssetId, std::filesystem::file_time_type> object_times_;
+    std::chrono::nanoseconds object_watch_{0};
+    void watch_object_files();
+    void object_files_changed(); // For who has read them.
+    void note_object_time(assets::AssetId);
+    struct SpotDrag {
+        SpotRef spot;
+        assets::AssetId file;
+        std::shared_ptr<const assets::ObjectData> data; // As it is saved.
+        assets::ObjectSpot from, now;
+        WorldTransform part, start; // Where its part and it were in the world.
+        bool upright = false;       // Only turned about the up axis: a place to stand.
+    };
+    std::optional<SpotDrag> spot_drag_;
+    StandIns stand_ins_;
     // What each script declares, as read when its file was last written or moved (script_info).
     struct ScriptInfoEntry {
         std::filesystem::file_time_type written;
@@ -234,6 +277,15 @@ class EditorSession {
     struct EffectEdit { assets::AssetId id; assets::EffectData before, after; };
     struct EventsEdit { assets::AssetId id; std::vector<assets::ClipEvent> before, after; };
     struct FolderEdit { EditorFolders before, after; };
+    // The text of an object file. A moved spot is put back also when the rest of the file was changed since.
+    struct ObjectEdit {
+        struct Moved { std::string name; bool place = false; assets::ObjectSpot from, to; };
+        assets::AssetId id;
+        std::string before, after;
+        std::optional<Moved> moved;
+    };
+    Result<void> apply_object_edit(ObjectEdit &, bool forward);
+    Result<void> save_object_step(assets::AssetId, std::string_view text, std::string name, std::optional<ObjectEdit::Moved>);
     // ---- Indices the editor keeps of instance sets' placements: the selection's and the hidden ones (Milestone 12, slice 2c) ----
     // What an edit did to the numbering of a set, so they can follow it, and its undo and redo. Taken from the commands
     // themselves: Scene::instance_revision() says that indices moved, not always, and never how. `hidden` keeps which of the
@@ -295,6 +347,7 @@ class EditorSession {
         std::optional<EventsEdit> events;
         std::optional<DocumentEdit> document;
         std::vector<InstanceEdit> instances; // In the order they were made.
+        std::optional<ObjectEdit> object;
     };
     std::vector<HistoryStep> undo_steps_, redo_steps_;
     // The document change of the scene step being made (load, new_scene), filed with that step when it is recorded:
@@ -628,6 +681,10 @@ public:
     // Null too while a script is stopped: it is for changing the game. shown_game() is for reading, always.
     gameplay::Game *game() const;
     const gameplay::Game *shown_game() const;
+    // What the played character can use now (Milestone 14, slice 2d), for reading; null without interactive objects.
+    const gameplay::InteractionChooser *chooser() const;
+    // The colour round it in the running game; empty for none.
+    const std::optional<std::array<double, 3>> &play_highlight() const { return play_highlight_; }
 
     // ---- Stopping in a script (Milestone 13, slice 3c; docs/EDITOR_GUIDE.md, "Stopping in a script") ----
     // A script of the run can be stopped between two of its lines, half way through a tick. play_state() stays what it was.
@@ -859,6 +916,7 @@ public:
     // Problems with the references in the last frame().
     const std::vector<std::string> &asset_problems() const { return asset_problems_; }
     const renderer::ResourceRegistry &resources() const { return content_.resources(); }
+    const runtime::GameContent &content() const { return content_; }
     // ---- Poses of skinned models: visual only, never in the scene, its file or its history (Milestone 5, D1) ----
     // Model-space joint transforms frames draw an entity's model with, in its skeleton's order. Null: its rest pose.
     void set_pose(EntityId, renderer::Pose);
@@ -935,6 +993,48 @@ public:
     // Starts every emitter of the shown scene again from its beginning, and drops one-shot effects.
     void restart_effects();
 
+    // ---- Interactive objects: .object files in the asset folder (Milestone 14, slice 5a) ----
+    // What a file says after `based_on`, a point being dragged where the drag has it; null with the reason in `problem`.
+    std::shared_ptr<const assets::ObjectData> object_data(const AssetRef &, std::string *problem = nullptr) const;
+    std::shared_ptr<const assets::ObjectData> object_data(EntityId, std::string *problem = nullptr) const; // Of its Interactive Object.
+    // Another number whenever any object file may read differently, also during a drag.
+    std::uint64_t objects_revision() const { return objects_revision_; }
+    // Writes an object file's text, checked first: a text with a mistake is refused with its line, and nothing changes. One undo
+    // step. In Play the running game takes it in at its next tick, as it does a file another program has saved
+    // (gameplay::Interactions::files_changed).
+    Result<void> save_object(assets::AssetId, std::string_view text);
+    Result<std::shared_ptr<const assets::ObjectData>> check_object(assets::AssetId, std::string_view text); // Writes nothing. No id: a new file's text.
+    // The key an entity gets for this file: "chair", or the next free one, "chair_2".
+    std::string free_key_for(const std::string &path) const;
+    // Gives an entity the component with this file, or another file to its own; a character's gets no key, anything else a free one.
+    Result<commands::Receipt> assign_object(EntityId, assets::AssetId);
+    // A new object file from its text, under a free name ("Objects/chair.object").
+    Result<assets::AssetId> create_object(std::string_view path, std::string_view text);
+    // Puts an object from its file into the scene, on the ground at `point`, and selects it: an entity with the component and the
+    // next free key, and a child for each `part`, with the model and the collider its line names. One undo step.
+    Result<commands::Receipt> place_object_at(assets::AssetId, const Vec3 &point);
+    // Makes an entity's model something to sit on, to carry or to switch: writes a file for it that goes by the size of what is
+    // drawn, and gives it the component and a free key. The component is one undo step; the file stays, as any new asset.
+    Result<assets::AssetId> make_object(EntityId, ObjectStarter);
+    // ---- A point or a place moved by hand: the numbers of one line of its file ----
+    // Where it stands and which way it is turned, without a scale: its `yaw` or `rot`, else as its part.
+    std::optional<WorldTransform> spot_world(const SpotRef &) const;
+    // It follows update_spot_drag at once, for every object of the file; end_spot_drag writes the file, one undo step "Move Point
+    // seat of chair". Only its own line changes, and comments stay. A point to stand on or to be held at only turns about the up
+    // axis, unless its line already tilts it.
+    Result<void> begin_spot_drag(const SpotRef &);
+    Result<void> update_spot_drag(const WorldTransform &now);
+    Result<void> end_spot_drag();
+    void cancel_spot_drag();
+    bool dragging_spot() const { return spot_drag_.has_value(); }
+    // ---- A preview: what is drawn in place of these entities while editing (InteractionView) ----
+    void set_stand_ins(StandIns places) { stand_ins_ = std::move(places); }
+    const StandIns &stand_ins() const { return stand_ins_; }
+    // Where an entity is shown: its stand-in's place, else drawn_world().
+    std::optional<WorldTransform> shown_world(EntityId) const;
+    // A run of a scene beside the session's own, with the project's content and no scripts, for a look at what would happen.
+    Result<std::unique_ptr<runtime::PlaySession>> try_out(const SceneSnapshot &);
+
     // ---- Scripts: .lua files in the asset folder (Milestone 6) ----
     // Creates "Scripts/<name>.lua" under a free name, from a template with one property and every function the engine calls.
     Result<assets::AssetId> create_script(const std::string &name);
@@ -955,7 +1055,8 @@ public:
     scripting::Value script_value(const ScriptValue &) const;
     // ---- The Script Editor and hot reload (Milestone 6, D8, D9) ----
     // A script's file on disk, and its text as the file holds it. Animation graphs (.animgraph) are text the same way
-    // (Milestone 11): the Script Editor and MCP's script tools open them too.
+    // (Milestone 11): the Script Editor and MCP's script tools open them too. So are object files (Milestone 14), and
+    // save_script goes to save_object for them.
     std::filesystem::path script_file(assets::AssetId) const;
     Result<std::string> script_text(assets::AssetId) const;
     // Writes a script's text to its file in one step. In Play the running scripts take it at once (hot reload). A graph's
@@ -1011,10 +1112,11 @@ public:
         std::uint64_t scans = 0;                            // Of the asset catalogue: scripts and assets.
         std::filesystem::file_time_type settings{};         // Game.project's, for its actions and axes.
         std::vector<std::pair<std::string, bool>> scenes;   // Each scene the text names, and whether it was there.
+        std::vector<std::pair<std::string, bool>> object_keys, object_actions, object_states, object_values; // The same of interactive objects.
     };
     scripting::check::Checked script_findings(std::string_view text, FindingsAsked *asked = nullptr) const;
     // True when the project has changed so that the same text may now have other findings. Reads the time of Game.project
-    // and looks for the scenes named: for once in a while, not for every frame.
+    // and looks for the scenes named, and at the object files when one of their names is: for once in a while, not for every frame.
     bool script_findings_stale(const FindingsAsked &asked) const;
     // The project's scripts as saved, by path, each checked both ways.
     struct CheckedScript {
@@ -1199,6 +1301,7 @@ private:
     // One line for the Message Log about the warnings the checker has on the scripts a Play starts with; none without any.
     void note_script_findings();
     scripting::check::ProjectNames script_names() const; // What the project has, for the checker.
+    std::shared_ptr<package::ObjectNames> object_names_ = std::make_shared<package::ObjectNames>(); // What it has read for that.
     void collect_script_messages();
     std::vector<scripting::ScriptError> script_errors_;
     std::vector<scripting::ScriptError> recent_script_errors_;

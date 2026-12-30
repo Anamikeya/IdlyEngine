@@ -1,0 +1,6 @@
+ENGINE_MATERIAL 1
+base_color 0.27 0.16 0.1 1
+metallic 0
+roughness 0.5
+emissive 0 0 0
+emissive_strength 1

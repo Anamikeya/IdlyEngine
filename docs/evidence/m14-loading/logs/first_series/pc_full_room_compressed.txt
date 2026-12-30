@@ -1,0 +1,300 @@
+# run 1: the rest of the PC took 11 % of the processor just before
+startup_ms 1843.31
+loading_first_picture_ms 505.558
+loading_game_picture_ms 1843.23
+loading_pictures 38
+loading_longest_ms 41.6133
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.6193 30.3387 30.2551 30.2837 30.438 31.47 31.8994 32.6379 30.8748 35.5295 41.6133 36.5387 36.9912 37.6377 38.5318 37.9267 37.3548 36.8356 38.7281 36.2221 36.4111 36.8764 37.2773 36.7513 37.1382 37.0361 36.1609 36.6918 37.3206 37.275 36.8981 37.1681 37.3867 37.7619 37.5338 37.6127 37.4572 14.1886 1.5272 14.0143 1.6563 4.0466 3.9816 1.2435 3.857 1.6128 3.7368
+19:08:49.618 info   Loaded room_300.scene in 1778 ms: 1800 assets in 39 steps, the longest 41 ms (to the GPU from 13 %); longest asset 1 ms, model Room/object_045.glb; the run started in 7 ms
+# run 2: the rest of the PC took 8 % of the processor just before
+startup_ms 1854.98
+loading_first_picture_ms 504.781
+loading_game_picture_ms 1854.94
+loading_pictures 38
+loading_longest_ms 40.5234
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2906 30.4822 30.4404 30.2739 30.3037 32.1542 32.3007 30.9932 31.9924 36.8159 38.0285 37.0866 36.5377 37.2061 32.0994 31.3813 38.4386 37.061 37.9953 39.4684 36.6948 37.0677 37.9167 36.4225 36.7326 37.3898 40.5234 39.1851 38.7905 36.4093 37.0442 36.776 37.0607 37.3988 36.9995 37.4415 36.6832 32.269 1.3272 11.9244 3.9828 4.0153 1.0994 3.7985 1.0949 3.9109 1.0511
+19:09:13.945 info   Loaded room_300.scene in 1789 ms: 1800 assets in 39 steps, the longest 40 ms (to the GPU from 60 %); longest asset 0 ms, model Room/object_234.glb; the run started in 6 ms
+# run 3: the rest of the PC took 11 % of the processor just before
+startup_ms 1836.9
+loading_first_picture_ms 494.921
+loading_game_picture_ms 1836.83
+loading_pictures 38
+loading_longest_ms 50.1469
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.6 30.2799 30.3047 30.2447 30.9526 50.1469 35.6336 35.121 39.076 37.7712 37.4647 36.4608 36.8505 37.2693 30.5356 32.6078 32.0552 38.2145 37.3376 37.1184 37.0714 38.3756 36.7347 37.9418 37.293 38.4336 38.4572 37.2273 37.3206 37.6182 37.3124 37.4275 38.3895 30.7004 31.7093 32.1585 37.7145 13.976 1.5145 12.7792 3.9759 3.7195 1.1111 3.8643 1.1067 3.8931 1.2101
+19:09:37.989 info   Loaded room_300.scene in 1771 ms: 1800 assets in 39 steps, the longest 50 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_000.glb; the run started in 7 ms
+# run 4: the rest of the PC took 12 % of the processor just before
+startup_ms 1831.73
+loading_first_picture_ms 502.023
+loading_game_picture_ms 1831.65
+loading_pictures 37
+loading_longest_ms 48.2993
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2743 30.4932 30.4827 30.2501 30.6858 48.2993 34.6319 35.0814 37.2152 38.0749 36.4831 36.5882 36.6333 37.8825 37.8649 37.2854 36.881 38.3751 36.5285 37.0999 36.7522 37.7199 36.8445 37.2052 37.2739 37.0239 36.9033 36.8555 37.724 31.1258 31.2823 32.6248 38.5865 36.7056 37.1036 39.3741 31.4082 1.4532 13.0934 3.4108 3.2255 1.1685 3.6864 1.1139 3.4345 1.2155
+19:10:02.092 info   Loaded room_300.scene in 1765 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_232.glb; the run started in 7 ms
+# run 5: the rest of the PC took 12 % of the processor just before
+startup_ms 1830.82
+loading_first_picture_ms 502.939
+loading_game_picture_ms 1830.74
+loading_pictures 37
+loading_longest_ms 50.6843
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4143 30.3554 30.388 30.22 50.6843 32.284 31.0203 34.2022 37.0625 37.1717 36.4456 36.8183 36.493 37.0519 37.6027 36.7894 37.1048 31.2842 32.1566 32.0227 36.4028 37.2834 36.7693 36.6713 37.9627 37.937 37.7076 36.8326 36.4988 37.557 36.9014 36.9444 38.0475 37.8408 37.9374 37.6713 33.2606 1.4879 13.4208 1.4146 4.4565 1.1633 3.8862 1.1833 4.3404 1.1272
+19:10:26.389 info   Loaded room_300.scene in 1764 ms: 1800 assets in 38 steps, the longest 50 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_065.glb; the run started in 7 ms
+# run 6: the rest of the PC took 10 % of the processor just before
+startup_ms 1842.71
+loading_first_picture_ms 499.024
+loading_game_picture_ms 1842.61
+loading_pictures 38
+loading_longest_ms 47.142
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2979 30.3333 30.5485 30.2818 31.2952 47.142 32.8623 35.0048 36.3183 37.7755 36.555 36.121 36.3222 37.1569 37.2656 40.6912 32.8383 32.193 32.0935 31.6148 33.1153 36.346 37.3113 36.3491 36.539 36.8853 36.4747 36.617 36.4592 37.9471 37.532 36.732 37.3571 38.1577 36.549 31.6565 32.5411 34.303 1.7381 13.2291 3.9609 1.1458 3.6963 1.1275 3.8347 1.1116 3.749
+19:10:50.524 info   Loaded room_300.scene in 1776 ms: 1800 assets in 39 steps, the longest 47 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_192.glb; the run started in 7 ms
+# run 7: the rest of the PC took 10 % of the processor just before
+startup_ms 1845.53
+loading_first_picture_ms 503.529
+loading_game_picture_ms 1845.46
+loading_pictures 37
+loading_longest_ms 52.4415
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.3625 30.4959 30.5045 30.2526 31.6147 52.4415 36.2821 35.5475 37.7676 38.1893 36.5573 36.8984 37.2338 37.0458 37.9608 36.7724 38.0732 37.688 37.5097 37.8324 36.949 36.915 38.0007 37.5071 38.301 36.9625 37.2861 37.0112 39.7608 37.2772 36.9471 37.2927 40.2375 36.3018 36.7041 37.5033 13.9476 1.5103 13.1203 4.6375 5.6251 1.1753 3.9171 1.2869 3.841 3.797
+19:11:14.534 info   Loaded room_300.scene in 1778 ms: 1800 assets in 38 steps, the longest 52 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_180.glb; the run started in 6 ms
+# run 8: the rest of the PC took 15 % of the processor just before
+startup_ms 1841.53
+loading_first_picture_ms 509.282
+loading_game_picture_ms 1841.48
+loading_pictures 37
+loading_longest_ms 48.9151
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.5721 30.4791 30.508 30.3326 31.1652 48.9151 33.2932 35.372 37.5032 38.3977 36.6586 36.641 36.4447 37.0999 36.9454 37.2624 39.1697 37.4679 37.1101 36.9828 36.5402 38.0028 37.9614 37.6508 38.6946 36.3425 38.1702 36.9791 37.8074 37.0258 36.9748 37.7803 39.3532 37.2923 37.3866 36.3665 13.5535 1.2299 13.2101 3.2364 3.9917 4.1315 3.6975 1.0976 3.8369 1.2563
+19:11:38.813 info   Loaded room_300.scene in 1776 ms: 1800 assets in 38 steps, the longest 49 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_016.glb; the run started in 7 ms
+# run 9: the rest of the PC took 8 % of the processor just before
+startup_ms 1830.44
+loading_first_picture_ms 501.591
+loading_game_picture_ms 1830.35
+loading_pictures 37
+loading_longest_ms 49.9961
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4482 30.3602 30.2599 30.2648 30.5177 49.9961 36.0834 33.7855 36.3278 38.4589 37.0268 38.7372 36.3421 36.3855 36.4644 36.8145 37.7458 39.1302 37.2038 36.649 37.04 37.2822 37.0626 36.8397 37.4585 36.6398 36.6535 37.0075 37.8624 36.3385 36.5145 36.3079 37.8975 37.2413 39.0421 36.9246 15.6421 1.5566 14.5655 1.8979 4.3906 1.1968 3.7563 1.13 4.0686 1.3156
+19:12:02.952 info   Loaded room_300.scene in 1764 ms: 1800 assets in 38 steps, the longest 50 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_020.glb; the run started in 7 ms
+# run 10: the rest of the PC took 9 % of the processor just before
+startup_ms 1856.65
+loading_first_picture_ms 506.105
+loading_game_picture_ms 1856.61
+loading_pictures 38
+loading_longest_ms 52.3369
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4677 30.4689 30.3717 30.2593 52.3369 31.5118 30.8919 32.4722 37.1105 38.1219 36.1495 36.4478 36.6006 37.3981 36.9747 36.3801 39.1433 38.649 32.1928 31.0958 34.8101 38.5207 37.2457 37.9891 31.9057 35.744 38.1777 37.4894 36.6495 38.136 37.2921 37.077 37.5182 40.0957 37.6294 37.915 37.4675 13.7961 1.4097 13.8675 3.1945 5.7841 1.3542 3.5738 2.9865 1.2913 7.02
+19:12:27.018 info   Loaded room_300.scene in 1790 ms: 1800 assets in 39 steps, the longest 52 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_138.glb; the run started in 7 ms
+# run 11: the rest of the PC took 8 % of the processor just before
+startup_ms 1813.16
+loading_first_picture_ms 503.37
+loading_game_picture_ms 1813.12
+loading_pictures 37
+loading_longest_ms 48.6988
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4354 30.2732 30.2871 30.2668 31.0643 48.6988 36.5106 34.1109 36.4566 37.4503 36.457 35.8785 36.4195 37.5812 36.9024 36.406 36.2243 37.1433 36.3027 36.1185 36.4119 36.7067 36.38 36.6483 37.5094 36.0654 36.824 36.535 36.9152 36.2846 36.572 36.1953 37.3602 36.1647 36.1347 36.4603 13.5961 1.3361 13.6793 1.1722 3.8146 4.0756 1.1112 3.8989 1.1923 4.203
+19:12:51.080 info   Loaded room_300.scene in 1746 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_039.glb; the run started in 6 ms
+# run 12: the rest of the PC took 8 % of the processor just before
+startup_ms 1800.7
+loading_first_picture_ms 490.091
+loading_game_picture_ms 1800.62
+loading_pictures 37
+loading_longest_ms 51.3376
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.5439 30.5158 30.4391 30.2032 51.3376 32.5428 30.8258 32.0365 36.4202 37.5258 36.2772 36.3612 35.9644 36.6703 37.3965 36.3261 36.23 37.4544 36.7478 37.0075 36.4744 37.9609 36.5373 36.6578 37.3568 36.4524 36.5908 36.4277 36.8112 36.9963 37.0791 36.4875 37.1159 36.363 36.1955 36.7651 13.4328 1.4138 11.9277 4.0952 1.2988 3.9374 1.0993 4.3893 1.3861 1.3765
+19:13:14.907 info   Loaded room_300.scene in 1736 ms: 1800 assets in 38 steps, the longest 51 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_000.glb; the run started in 6 ms
+# run 13: the rest of the PC took 18 % of the processor just before
+startup_ms 1995.67
+loading_first_picture_ms 568.432
+loading_game_picture_ms 1995.53
+loading_pictures 40
+loading_longest_ms 48.5791
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.459 30.3303 31.5034 30.246 30.4743 48.5791 30.9262 34.667 38.1506 32.4128 32.308 37.9484 37.2482 38.4631 31.0773 31.1466 37.3616 31.7188 35.2914 39.8191 38.2928 37.7806 37.9645 37.0618 36.4478 36.3532 41.2193 39.728 32.6197 32.8252 39.5626 37.1932 37.6553 38.6445 31.181 33.2906 44.2353 39.8916 31.9056 33.114 3.3903 14.1768 3.8634 1.1841 3.7425 3.9569 4.0737 1.531 3.4776
+19:13:39.208 info   Loaded room_300.scene in 1919 ms: 1800 assets in 41 steps, the longest 47 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_280.glb; the run started in 7 ms
+# run 14: the rest of the PC took 9 % of the processor just before
+startup_ms 1797.85
+loading_first_picture_ms 480.019
+loading_game_picture_ms 1797.78
+loading_pictures 37
+loading_longest_ms 51.3561
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.5229 30.5376 30.2726 30.2766 30.6442 51.3561 34.8995 34.6229 37.3758 37.6382 36.0965 36.1953 36.5577 35.9287 36.2882 36.5599 36.9813 37.4717 36.5611 35.8909 36.5368 37.0516 36.1055 36.2912 36.8778 36.1872 36.9763 36.9849 38.8833 36.3963 36.8994 36.0588 38.7546 36.7962 36.9593 37.845 13.4761 1.4434 13.282 4.3077 1.0972 7.4668 1.1347 4.3726 1.6845 3.5327
+19:14:03.293 info   Loaded room_300.scene in 1732 ms: 1800 assets in 38 steps, the longest 51 ms (to the GPU from 0 %); longest asset 1 ms, model Room/object_050.glb; the run started in 6 ms
+# run 15: the rest of the PC took 9 % of the processor just before
+startup_ms 1838.86
+loading_first_picture_ms 509.041
+loading_game_picture_ms 1838.82
+loading_pictures 37
+loading_longest_ms 52.0148
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.3284 30.443 30.3351 30.2718 52.0148 30.8933 30.5009 33.2247 37.4289 37.9248 39.6741 36.9278 38.0827 38.2204 36.9389 37.7759 37.1243 38.81 36.8675 37.1115 36.809 37.0386 36.6477 38.0939 37.7483 37.1164 36.4226 36.7005 37.8561 36.6884 36.8465 37.8747 39.3272 36.9136 36.2708 36.7727 13.7484 1.2662 13.6607 1.4574 4.5042 1.2445 3.8153 1.3667 3.2281 3.0969
+19:14:27.408 info   Loaded room_300.scene in 1770 ms: 1800 assets in 38 steps, the longest 52 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_110.glb; the run started in 7 ms
+# run 16: the rest of the PC took 9 % of the processor just before
+startup_ms 1808.17
+loading_first_picture_ms 487.927
+loading_game_picture_ms 1808.1
+loading_pictures 37
+loading_longest_ms 48.2993
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2881 30.3466 30.457 30.2607 30.9736 48.2993 36.8579 34.3205 36.807 37.9113 36.792 36.453 36.6517 36.9665 36.4923 36.3351 39.0329 37.3204 37.2145 36.5431 36.2953 36.6494 36.5485 36.6151 37.1999 36.2849 36.2303 36.7336 37.6286 36.7232 36.8249 37.8971 38.0696 36.9641 36.4869 37.0065 13.6882 1.5776 11.9472 4.0894 3.9509 1.1014 3.9353 1.2523 3.6826 1.1536
+19:14:51.582 info   Loaded room_300.scene in 1743 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_000.glb; the run started in 6 ms
+# run 17: the rest of the PC took 8 % of the processor just before
+startup_ms 1804.77
+loading_first_picture_ms 481.847
+loading_game_picture_ms 1804.7
+loading_pictures 37
+loading_longest_ms 50.113
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4379 30.327 30.5735 30.3563 50.113 32.0455 32.3655 31.8652 34.4465 37.344 36.8424 37.0128 37.1174 37.9951 37.3728 36.9201 36.792 37.8534 36.5395 37.3607 36.7669 37.7146 37.5068 37.1272 37.5854 37.3177 36.9724 36.8235 37.6707 36.6463 37.5372 36.8111 37.8033 36.5362 36.5811 39.9979 13.7732 1.6221 11.719 3.7371 4.7227 1.1883 2.941 2.9602 1.0618 4.066
+19:15:15.471 info   Loaded room_300.scene in 1739 ms: 1800 assets in 38 steps, the longest 50 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_238.glb; the run started in 6 ms
+# run 18: the rest of the PC took 10 % of the processor just before
+startup_ms 1802.73
+loading_first_picture_ms 480.406
+loading_game_picture_ms 1802.65
+loading_pictures 37
+loading_longest_ms 48.334
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.575 30.6804 30.4442 30.2842 30.8617 48.334 34.9936 33.965 36.4639 37.7536 37.189 36.6818 38.3128 37.1023 37.3212 36.3695 36.6585 38.324 36.6396 36.765 36.389 36.9062 36.6831 36.6874 37.7772 36.5791 36.7274 37.4962 38.0356 36.9022 36.8895 37.1065 38.0279 36.9026 37.2858 36.6059 13.5271 1.4583 12.3453 3.9476 1.1523 3.688 3.9604 1.1595 3.7798 1.2919
+19:15:39.558 info   Loaded room_300.scene in 1738 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_289.glb; the run started in 6 ms
+# run 19: the rest of the PC took 10 % of the processor just before
+startup_ms 1842.5
+loading_first_picture_ms 502.588
+loading_game_picture_ms 1842.4
+loading_pictures 37
+loading_longest_ms 47.7596
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.5367 30.5724 30.2612 30.2748 31.2912 47.7596 36.5058 36.1383 37.116 38.6551 40.0787 37.8929 37.0869 36.9613 37.5868 36.6854 38.126 38.1743 37.0923 37.4581 36.8864 38.0055 36.8819 37.6216 38.7316 36.8992 38.2681 37.5137 30.4134 32.1436 31.9626 37.4467 38.0155 37.282 37.2021 36.3886 31.8949 1.6708 12.941 4.0299 1.239 3.5681 4.1365 1.167 3.6794 1.5301
+19:16:03.564 info   Loaded room_300.scene in 1776 ms: 1800 assets in 38 steps, the longest 47 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_072.glb; the run started in 6 ms
+# run 20: the rest of the PC took 10 % of the processor just before
+startup_ms 1825.9
+loading_first_picture_ms 493.639
+loading_game_picture_ms 1825.86
+loading_pictures 37
+loading_longest_ms 49.8477
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2977 30.5569 30.5276 30.2577 32.8662 49.8477 34.6988 35.712 39.692 37.8364 35.9687 36.2006 36.3341 37.2788 36.0714 36.3353 37.1358 37.8007 36.1347 36.2627 35.7211 37.1013 36.9708 39.0658 39.5498 37.3133 37.4723 38.3707 38.5063 37.2079 36.9046 37.3249 38.0325 36.6387 37.8761 36.7359 13.6081 1.2918 13.0034 4.006 1.1367 4.3454 1.9197 3.572 1.1026 3.718
+19:16:27.589 info   Loaded room_300.scene in 1760 ms: 1800 assets in 38 steps, the longest 49 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_264.glb; the run started in 7 ms
+# run 21: the rest of the PC took 11 % of the processor just before
+startup_ms 1824.43
+loading_first_picture_ms 496.191
+loading_game_picture_ms 1824.38
+loading_pictures 37
+loading_longest_ms 50.9302
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2469 30.3451 30.3893 30.2276 50.9302 32.5005 31.3292 32.2879 36.9032 37.8567 37.2318 36.888 36.8118 37.1654 36.7024 37.2027 36.5931 37.8968 36.8402 36.956 36.4775 37.7327 37.8153 37.1847 37.4327 36.6236 36.7232 36.8437 38.6981 37.6519 37.8172 40.023 38.2931 36.8184 37.1524 37.6416 13.9566 1.2725 14.0637 4.0567 4.843 1.32 3.6991 1.4768 3.1674 3.3978
+19:16:51.777 info   Loaded room_300.scene in 1758 ms: 1800 assets in 38 steps, the longest 51 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_104.glb; the run started in 6 ms
+# run 22: the rest of the PC took 11 % of the processor just before
+startup_ms 1829.6
+loading_first_picture_ms 494.978
+loading_game_picture_ms 1829.55
+loading_pictures 37
+loading_longest_ms 47.8463
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4079 30.5405 30.4228 31.1496 31.2247 47.8463 36.0415 34.3562 37.21 37.4208 35.745 36.7126 36.8068 36.9956 36.1317 36.0651 37.386 38.1003 36.2882 36.6184 36.5441 37.3918 38.3467 37.6867 37.9042 36.6837 36.7986 37.7065 37.8871 32.0065 33.7102 36.5711 37.0394 37.0239 39.5069 36.4895 31.8008 1.5524 13.2133 4.0844 4.7143 1.1422 3.6592 1.1875 3.8378 1.9241
+19:17:16.014 info   Loaded room_300.scene in 1765 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_138.glb; the run started in 7 ms
+# run 23: the rest of the PC took 11 % of the processor just before
+startup_ms 1812.46
+loading_first_picture_ms 490.861
+loading_game_picture_ms 1812.37
+loading_pictures 37
+loading_longest_ms 48.5273
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4616 30.4735 30.4058 30.2557 31.5715 48.5273 35.8368 34.2262 38.5192 37.4568 36.1111 36.2411 37.5652 37.6879 36.8211 36.7817 36.8823 37.7185 36.3837 36.9552 36.4594 36.6696 36.6232 36.6963 37.6029 37.1687 36.6012 37.107 37.2449 36.765 36.9007 37.5239 37.8239 36.5389 36.5726 36.665 13.6666 1.4246 14.0915 1.2448 3.2333 3.0004 2.9418 3.03 1.085 2.9524
+19:17:40.128 info   Loaded room_300.scene in 1745 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_179.glb; the run started in 6 ms
+# run 24: the rest of the PC took 9 % of the processor just before
+startup_ms 1821.45
+loading_first_picture_ms 494.873
+loading_game_picture_ms 1821.35
+loading_pictures 37
+loading_longest_ms 49.2474
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4677 30.5107 30.6724 30.2649 30.2728 49.2474 34.7349 35.6522 36.603 38.1784 36.0006 31.0636 31.7843 32.6973 36.84 36.3259 37.2158 37.9598 37.2946 36.9501 36.9518 36.7241 36.761 36.2907 36.7758 38.4388 37.4224 36.6807 36.2509 37.6346 37.3187 37.3785 36.8765 36.4096 36.986 37.5681 33.2731 1.5408 13.5191 4.3597 1.556 4.1489 1.1505 5.6813 1.3313 3.9317
+19:18:04.189 info   Loaded room_300.scene in 1752 ms: 1800 assets in 38 steps, the longest 49 ms (to the GPU from 0 %); longest asset 0 ms, model Room/object_035.glb; the run started in 6 ms
+# run 25: the rest of the PC took 10 % of the processor just before
+startup_ms 1828.13
+loading_first_picture_ms 297.979
+loading_game_picture_ms 1828.05
+loading_pictures 37
+loading_longest_ms 238.749
+loading_over_100ms 1
+loading_over_500ms 0
+loading_picture_ms 30.2676 30.3071 30.4696 30.2087 50.4028 238.749 32.4853 34.3525 36.7139 37.8326 37.3415 36.8427 36.8194 37.8 36.7274 36.3956 36.8427 37.6879 36.9784 36.1827 36.8954 37.6946 37.9835 37.2569 36.8927 36.0575 36.1327 37.3322 37.5498 37.7562 36.934 37.691 37.8644 37.1648 37.0872 36.9432 13.4291 1.4209 12.5658 3.9608 1.1976 3.9914 1.3092 3.353 1.0781 3.2178
+19:18:28.456 info   Loaded room_300.scene in 1763 ms: 1800 assets in 38 steps, the longest 239 ms (to the GPU from 3 %); longest asset 0 ms, model Room/object_000.glb; the run started in 6 ms
+# run 26: the rest of the PC took 7 % of the processor just before
+startup_ms 1804.42
+loading_first_picture_ms 478.146
+loading_game_picture_ms 1804.33
+loading_pictures 37
+loading_longest_ms 47.9405
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4803 30.494 30.4934 30.2825 31.8015 47.9405 34.0946 34.6413 37.2248 37.6527 36.5104 36.0532 36.467 36.6646 36.9534 36.3853 36.8291 37.7142 37.7666 37.0504 36.7596 37.5589 36.3585 37.1427 37.3155 37.178 36.5902 37.3553 38.0967 37.5567 37.5229 37.1377 31.3452 31.8188 32.894 38.0689 31.9878 1.5234 12.4422 3.9538 1.1258 3.7768 4.0366 1.3375 4.0629 1.1644
+19:18:52.490 info   Loaded room_300.scene in 1739 ms: 1800 assets in 38 steps, the longest 48 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_000.glb; the run started in 6 ms
+# run 27: the rest of the PC took 16 % of the processor just before
+startup_ms 1965.93
+loading_first_picture_ms 541.248
+loading_game_picture_ms 1965.88
+loading_pictures 40
+loading_longest_ms 45.7329
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.2975 30.4561 30.3451 30.2758 36.2329 45.7329 35.1699 38.3609 32.6093 33.3944 31.4038 32.422 32.9444 37.4944 38.0706 38.5454 43.145 39.7731 30.9967 32.654 40.2264 32.522 35.1776 38.8473 31.3127 36.1244 37.8169 40.0682 40.4573 39.5179 31.187 32.6158 36.6688 37.7289 33.8219 32.8343 37.8337 38.8799 37.3544 33.3123 1.4663 15.3107 2.1722 4.2122 4.477 1.1919 4.4911 1.4087 4.2083
+19:19:24.698 info   Loaded room_300.scene in 1890 ms: 1800 assets in 41 steps, the longest 45 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_072.glb; the run started in 7 ms
+# run 28: the rest of the PC took 9 % of the processor just before
+startup_ms 1859.1
+loading_first_picture_ms 510.919
+loading_game_picture_ms 1859.02
+loading_pictures 37
+loading_longest_ms 51.0823
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.4977 30.3872 30.4273 30.4698 33.5108 51.0823 34.6793 34.0748 39.1762 38.2256 37.9235 36.7116 37.6269 37.2412 37.2644 37.1193 36.6534 38.4897 37.1381 36.8796 37.0068 37.4536 36.9114 42.8444 39.8999 39.3974 37.0843 36.7832 38.1279 36.8666 36.7715 36.9036 38.3689 36.5865 36.5422 37.545 17.431 2.3412 15.1185 5.8085 2.2614 4.9111 5.8851 5.15 1.4798 3.6038
+19:20:36.890 info   Loaded room_300.scene in 1792 ms: 1800 assets in 38 steps, the longest 51 ms (the first frame, then to the GPU from 0 %); longest asset 1 ms, model Room/object_000.glb; the run started in 7 ms
+# run 29: the rest of the PC took 11 % of the processor just before
+startup_ms 1803.66
+loading_first_picture_ms 486.168
+loading_game_picture_ms 1803.58
+loading_pictures 37
+loading_longest_ms 50.0336
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.3751 30.355 30.5565 30.247 30.9498 50.0336 37.4963 33.8859 35.574 37.24 36.6412 36.1512 36.5112 37.2206 36.9938 37.1928 36.8022 37.2382 36.0056 35.8531 36.5226 36.6348 36.4944 36.4873 37.1751 36.5349 38.3888 37.321 36.9305 37.4675 36.8637 36.3702 38.6438 36.0224 36.267 36.345 13.6197 1.4718 12.3517 3.7774 1.4842 3.6512 4.0518 1.1915 3.5145 1.1245
+19:21:09.121 info   Loaded room_300.scene in 1739 ms: 1800 assets in 38 steps, the longest 50 ms (the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_024.glb; the run started in 6 ms
+# run 30: the rest of the PC took 17 % of the processor just before
+startup_ms 1821.86
+loading_first_picture_ms 500.626
+loading_game_picture_ms 1821.8
+loading_pictures 37
+loading_longest_ms 50.688
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.5648 30.3378 30.312 30.2349 50.688 30.7895 31.6318 32.7385 42.239 37.7221 36.7743 36.8573 36.5104 38.436 37.3009 36.6553 36.9791 37.5902 36.0028 35.7295 36.1204 37.401 36.4613 36.6003 37.3348 37.4144 36.4141 36.2966 37.3682 36.7346 36.9867 37.1073 37.5705 38.1389 36.8404 36.791 13.503 1.4187 12.0037 4.1742 1.3481 3.4828 4.1551 1.1129 3.6979 1.3295
+19:21:41.341 info   Loaded room_300.scene in 1754 ms: 1800 assets in 38 steps, the longest 50 ms (reading, then starting the run, then the first frame, then to the GPU from 0 %); longest asset 0 ms, model Room/object_085.glb; the run started in 6 ms

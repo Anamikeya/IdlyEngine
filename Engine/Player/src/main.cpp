@@ -14,21 +14,33 @@
 //                        it may take (Milestone 12, slice 0)
 //   --hidden             with --perf-run: the run in a window that is never shown and never takes the focus, at
 //                        1920 x 1080 with vsync off, whatever the game or the person set (Milestone 12, slice 0)
+//   --time-pictures <t,..> with --perf-run: the game is played to each of these ticks, their frames are timed one by one
+//                        (picture_timing.h), and the program ends; the results go to the perf log (Milestone 14)
 //   --ui-map <file>      where the menus' buttons are, for real-input runs
 //   --capture-dir <dir>  F12 saves the frame as the GPU drew it, capture-<n>.ppm: a screen capture cannot see a
 //                        fullscreen window that bypasses the desktop's compositor
 //   --no-dialogs         an error that stops the game goes to the log and stderr only
+//   --interaction-proof  plays the interaction proof from interaction-proof\ beside the exe, at once and with its hints on the
+//                        screen (Milestone 14, slice 2c; interaction_proof.h); with --headless too
 //
 // Headless (Milestone 10, docs/PLAYER.md): --headless [<project folder or .pak>] plays the game with no window for
 // --ticks fixed ticks, with --input's actions, and writes its state as JSON lines to --state (or stdout); --capture
 // draws one tick into a window that is never shown and saves it as a PNG. Errors go to stderr, never a dialog, and
 // the exit code is not 0.
+//
+// Script tests (Milestone 14, docs/SCRIPT_TESTS.md): --test [<project folder>] runs the project's tests the same way, those
+// --only names or all, says what failed on stdout and with --results as JSON. Exit code 0 when every test passed, 1 when
+// one failed, 2 when a test has a mistake in it or could not be run.
 #include <engine/player/game_hud.h>
+#include <engine/player/page_picture.h>
 #include <engine/player/game_input.h>
 #include <engine/player/headless.h>
+#include <engine/player/interaction_proof.h>
 #include <engine/player/log_file.h>
+#include <engine/player/picture_timing.h>
 #include <engine/player/player_game.h>
 #include <engine/player/run_logs.h>
+#include <engine/player/script_test.h>
 #include <engine/player/ui_map.h>
 #include <engine/player/user_settings.h>
 #include <engine/remote/png.h>
@@ -91,17 +103,24 @@ fs::path executable_path() {
 struct Arguments {
     fs::path pack, project, user_dir, game_log, perf_log, ui_map, capture_dir;
     double perf_run_seconds = 0;
-    bool no_dialogs = false, hidden = false;
+    bool no_dialogs = false, hidden = false, interaction_proof = false;
+    // Script tests (Milestone 14).
+    bool test = false;
+    std::vector<std::string> only;
+    fs::path results;
     // Headless (Milestone 10).
-    bool headless = false;
+    bool headless = false, capture_ui = false, capture_touch = false;
+    std::uint64_t capture_width = 1024, capture_height = 576; // The headless frames' 16:9.
     std::string scene;
     fs::path input, state, capture;
     std::uint64_t ticks = 600, state_every = 0, capture_tick = 0;
     std::uint64_t perf_ticks = 0; // 0: a timed run ends by its seconds alone.
+    std::vector<std::uint64_t> time_pictures;
 };
 constexpr const char *usage =
-    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs]\n"
-    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>]] [--user-dir <folder>]";
+    "Usage: <game> [--pack <file> | --project <folder>] [--user-dir <folder>] [--game-log <file>] [--perf-log <file>] [--perf-run <seconds> [--perf-ticks <n> | --time-pictures <tick,...>] [--hidden]] [--ui-map <file>] [--capture-dir <folder>] [--no-dialogs] [--interaction-proof]\n"
+    "       <game> --headless [<project folder or .pak>] [--scene <file>] [--ticks <n>] [--input <file>] [--state <file.json>] [--state-every <n>] [--capture <file.png> [--capture-tick <n>] [--capture-size <width>x<height>] [--capture-ui | --capture-touch]] [--user-dir <folder>]\n"
+    "       <game> --test [<project folder>] [--only <test file or name>]... [--results <file.json>]";
 // A whole number from 1 to `most`, or nothing.
 std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t most) {
     if (!text || !std::iswdigit(text[0])) return std::nullopt;
@@ -113,7 +132,7 @@ std::optional<std::uint64_t> count_argument(const wchar_t *text, std::uint64_t m
 Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
     Arguments a;
     constexpr std::uint64_t most_ticks = 10'000'000; // Nearly two days of play: a typo, not a test.
-    bool ticks_given = false, headless_only = false;
+    bool ticks_given = false, headless_only = false, sized = false;
     // One game per run: a second --pack, --project or --headless <game> would otherwise replace the first unseen.
     const auto second_game = [&]() -> Result<Arguments> {
         return fail(ErrorCode::InvalidArgument, "A run plays one game: --pack, --project and the game after --headless are given once, and only one of them");
@@ -127,7 +146,15 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             if (const auto n = more ? count_argument(argv[++i], most) : std::nullopt) return *n;
             return fail(ErrorCode::InvalidArgument, std::string(name) + " takes a whole number from 1 to " + std::to_string(most));
         };
-        if (arg == L"--headless") {
+        if (arg == L"--test") {
+            a.test = true;
+            if (more && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
+                if (!a.pack.empty() || !a.project.empty()) return second_game();
+                a.project = argv[++i];
+            }
+        } else if (arg == L"--only" && more) a.only.push_back(narrow(argv[++i]));
+        else if (arg == L"--results" && more) a.results = argv[++i];
+        else if (arg == L"--headless") {
             a.headless = true;
             // The game may follow: a project folder, or a pack.
             if (more && !std::wstring_view(argv[i + 1]).starts_with(L"--")) {
@@ -154,6 +181,21 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             auto n = count("--capture-tick", most_ticks);
             if (!n) return n.error();
             a.capture_tick = n.value();
+        } else if (arg == L"--capture-ui") {
+            a.capture_ui = true;
+            headless_only = true;
+        } else if (arg == L"--capture-touch") {
+            a.capture_touch = true;
+            headless_only = true;
+        } else if (arg == L"--capture-size") {
+            headless_only = true;
+            const std::wstring size = more ? argv[++i] : L"";
+            const auto by = size.find(L'x');
+            const auto width = by == std::wstring::npos ? std::nullopt : count_argument(size.substr(0, by).c_str(), 4096), height = by == std::wstring::npos ? std::nullopt : count_argument(size.substr(by + 1).c_str(), 4096);
+            if (!width || !height || *width < 160 || *height < 90) return fail(ErrorCode::InvalidArgument, "--capture-size takes a width and a height, from 160x90 to 4096x4096: --capture-size 1280x720");
+            a.capture_width = *width;
+            a.capture_height = *height;
+            sized = true;
         }
         else if (arg == L"--pack" && more) a.pack = argv[++i];
         else if (arg == L"--project" && more) a.project = argv[++i];
@@ -169,18 +211,39 @@ Result<Arguments> parse_arguments(int argc, wchar_t **argv) {
             const auto asked = count_argument(argv[++i], most_ticks);
             if (!asked) return fail(ErrorCode::InvalidArgument, "--perf-ticks takes a whole number from 1 to " + std::to_string(most_ticks));
             a.perf_ticks = *asked;
+        } else if (arg == L"--time-pictures") {
+            auto ticks = runtime::parse_timed_ticks(more ? narrow(argv[++i]) : std::string());
+            if (!ticks) return fail(ErrorCode::InvalidArgument, "--time-pictures: " + ticks.error().message);
+            a.time_pictures = std::move(ticks.value());
         } else if (arg == L"--no-dialogs") a.no_dialogs = true;
         else if (arg == L"--hidden") a.hidden = true;
+        else if (arg == L"--interaction-proof") a.interaction_proof = true;
         else return fail(ErrorCode::InvalidArgument, std::string("Unknown argument '") + narrow(arg) + "'. " + usage);
     }
+    if (a.test) {
+        const bool other = a.headless || headless_only || a.interaction_proof || a.hidden || a.perf_run_seconds > 0 || a.perf_ticks || !a.time_pictures.empty() || !a.user_dir.empty() ||
+                           !a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty();
+        if (other) return fail(ErrorCode::InvalidArgument, "--test takes only a project folder, --only and --results: a test's file says its scene, its input and how long it is played");
+        if (!a.pack.empty()) return fail(ErrorCode::InvalidArgument, "--test needs a project's folder: a packed game holds no tests");
+        std::error_code ec;
+        if (a.project.empty()) a.project = L".";
+        if (!fs::is_directory(a.project, ec)) return fail(ErrorCode::InvalidArgument, "--test needs a project's folder, and " + path_text(a.project) + " is not one");
+        return a;
+    }
+    if (!a.only.empty() || !a.results.empty()) return fail(ErrorCode::InvalidArgument, "--only and --results need --test");
+    if (a.interaction_proof && (!a.pack.empty() || !a.project.empty())) return second_game();
     if (a.perf_run_seconds > 0 && a.perf_log.empty()) return fail(ErrorCode::InvalidArgument, "--perf-run needs --perf-log");
     if (a.perf_ticks && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--perf-ticks needs --perf-run");
+    if (!a.time_pictures.empty() && (!(a.perf_run_seconds > 0) || a.perf_ticks))
+        return fail(ErrorCode::InvalidArgument, "--time-pictures needs --perf-run, and takes no --perf-ticks: it ends when the pictures are timed");
     if (a.hidden && !(a.perf_run_seconds > 0)) return fail(ErrorCode::InvalidArgument, "--hidden is for a timed run: it needs --perf-run and --perf-log");
-    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture and --capture-tick need --headless");
+    if (headless_only && !a.headless) return fail(ErrorCode::InvalidArgument, "--scene, --ticks, --input, --state, --state-every, --capture, --capture-tick, --capture-size, --capture-ui and --capture-touch need --headless");
     if (a.headless) {
         if (!a.game_log.empty() || !a.perf_log.empty() || !a.ui_map.empty() || !a.capture_dir.empty())
             return fail(ErrorCode::InvalidArgument, "--headless writes its state with --state; --game-log, --perf-log, --perf-run, --ui-map and --capture-dir need a window");
         if (a.capture_tick && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-tick needs --capture <file.png>");
+        if ((a.capture_ui || a.capture_touch || sized) && a.capture.empty()) return fail(ErrorCode::InvalidArgument, "--capture-ui, --capture-touch and --capture-size need --capture <file.png>");
+        if (a.capture_ui && a.capture_touch) return fail(ErrorCode::InvalidArgument, "--capture-ui draws the screen of a PC and --capture-touch a phone's: give one of them");
         if (!a.capture.empty() && !a.capture_tick) a.capture_tick = a.ticks; // The last tick.
         if (a.capture_tick > a.ticks)
             return fail(ErrorCode::InvalidArgument, "--capture-tick " + std::to_string(a.capture_tick) + " is after the last tick, " + std::to_string(a.ticks) + (ticks_given ? "" : " (--ticks' default)"));
@@ -269,6 +332,43 @@ const char *screen_id(Screen s) {
 
 constexpr ImU32 white = IM_COL32(240, 244, 250, 255), dim = IM_COL32(190, 200, 215, 255);
 
+// The game's own drawing over the view while it is played: its HUD and what can be done now. The window's and the captures'; with
+// `touch` a phone's, whose buttons say what can be done.
+void draw_play(ImDrawList *draw, const PlayerGame &game, ImVec2 origin, ImVec2 size, bool captured, bool gamepad, HudPage page, const gameplay::TouchControls *touch = nullptr) {
+    const auto *g = game.game();
+    if (!g) return;
+    HudOptions hud;
+    const std::string ready_title = hud_title(game.settings().name);
+    hud.title = ready_title.c_str();
+    hud.overlays = false;
+    if (const auto *chooser = game.run().chooser(); chooser && !touch && game.screen() == Screen::Playing) {
+        const InteractionHud with{game.input_bindings().get(), gamepad, target_on_screen(game, origin, size)};
+        hud.list = chooser->offer().page ? draw_page(draw, origin, size, chooser->offer(), with, page) : draw_interactions(draw, origin, size, chooser->offer(), with);
+    }
+    if (const auto *chooser = game.run().chooser(); chooser && touch && game.screen() == Screen::Playing) {
+        page.room = page_room(*touch, origin, size);
+        hud.list = draw_page(draw, origin, size, chooser->offer(), {}, page);
+    }
+    auto state = g->hud();
+    if (game.keys()) state.timed = false; // The proof has no clock, targets or shots, though its first person is the shooter's.
+    (void)draw_game_hud(state, origin, size, captured, hud);
+    if (touch) {
+        if (game.screen() != Screen::Playing) return;
+        draw_touch_controls(draw, *touch, {}, target_on_screen(game, origin, size));
+        // The Android host's pause button is one of ImGui's; here a picture of it.
+        const float u = touch->density(), s = gameplay::touch_pause_size * u, margin = gameplay::touch_pause_margin * u;
+        const ImVec2 low{origin.x + size.x - margin - s, origin.y + margin};
+        draw->AddRectFilled(low, {low.x + s, low.y + s}, IM_COL32(33, 59, 87, 235), 6 * u);
+        hud_centered(draw, {low.x + s / 2, low.y + s / 2}, 13 * u, white, "II");
+        return;
+    }
+    if (game.keys() && game.screen() == Screen::Playing) {
+        const float unit = ImGui::GetFontSize() / 13;
+        const std::string view = hud_key(*game.input_bindings(), "View", gamepad) + "  other view";
+        hud_text(draw, {origin.x + 18 * unit, origin.y + size.y - 36 * unit}, 18 * unit, white, view.c_str());
+    }
+}
+
 // The game's state as text for acceptance runs (--game-log): what the editor writes in Play, with the player's screen
 // and settings in front of it.
 struct StateLog {
@@ -328,9 +428,11 @@ std::optional<std::string> read_text_file(const fs::path &file) {
 }
 
 // --capture: the tick's frame drawn into a window that is never shown and never takes the focus, read back from the
-// renderer's own offscreen target, and saved as a PNG. 1024 x 576, the headless frames' 16:9.
-constexpr unsigned capture_width = 1024, capture_height = 576;
+// renderer's own offscreen target, and saved as a PNG. With `ui`, what the player draws over the game as well; with `touch` what
+// the Android host draws over it, on a screen 360 dp high, as most phones' are.
 struct HeadlessCapture {
+    unsigned capture_width = 1024, capture_height = 576;
+    bool ui = false, touch = false;
     Host host;
     std::unique_ptr<renderer::DesktopRenderer> renderer;
     fs::path file;
@@ -353,7 +455,7 @@ struct HeadlessCapture {
         glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
         host.window = glfwCreateWindow(int(capture_width), int(capture_height), "capture", nullptr, nullptr);
         if (!host.window) return fail(ErrorCode::Internal, "--capture: the hidden window could not be made");
-        // The renderer's UI pass reads ImGui's fonts, so a context exists; nothing is drawn with it.
+        // The renderer's UI pass reads ImGui's fonts, so a context exists; only `ui` draws with it.
         ImGui::CreateContext();
         host.imgui = true;
         ImGui::GetIO().IniFilename = nullptr;
@@ -364,6 +466,7 @@ struct HeadlessCapture {
         }
         renderer->set_vsync(false);
         renderer->resize_viewport(capture_width, capture_height);
+        renderer->set_outline_width(2 * std::clamp(float(capture_height) / 900, 0.5f, 4.f));
         return {};
     }
 
@@ -371,16 +474,42 @@ struct HeadlessCapture {
         // Filament skips a frame while the GPU is behind, and lights the scene (IBL) over the first ones drawn: draw
         // until two more than the first are drawn, then read.
         int drawn = 0;
+        ImDrawData *over = nullptr;
+        if (ui || touch) { // As the window's loop draws it: the picture, then what is over it.
+            auto &io = ImGui::GetIO();
+            io.DisplaySize = {float(capture_width), float(capture_height)};
+            const float density = float(capture_height) / 360;
+            ImGui::GetStyle().FontScaleDpi = touch ? density : std::clamp(float(capture_height) / 900, 0.5f, 4.f);
+            std::optional<gameplay::TouchControls> controls;
+            if (touch) {
+                controls.emplace(gameplay::effective_touch_layout(game.settings().touch, game.settings().input));
+                controls->arrange(io.DisplaySize.x, io.DisplaySize.y, density);
+                const auto *chooser = game.run().chooser();
+                controls->show_offer(chooser ? &chooser->offer() : nullptr, game.run().scripts() != nullptr);
+            }
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+            ImGui::Begin("##game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+            ImGui::PopStyleVar(2);
+            ImGui::Image(ImTextureRef(renderer->viewport_texture()), io.DisplaySize, {0, 1}, {1, 0});
+            draw_play(ImGui::GetWindowDrawList(), game, {0, 0}, io.DisplaySize, true, false, page_picture(*renderer, game.content(), game.run().chooser()), controls ? &*controls : nullptr);
+            ImGui::End();
+            ImGui::Render();
+            over = ImGui::GetDrawData();
+        }
         for (int attempt = 0; attempt < 600 && drawn < 3; ++attempt) {
             glfwPollEvents();
-            if (renderer->render(*frame, game.resources(), nullptr, capture_width, capture_height)) ++drawn;
+            if (renderer->render(*frame, game.resources(), over, capture_width, capture_height)) ++drawn;
             else std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (drawn < 3) return fail(ErrorCode::Internal, "--capture: the renderer drew no frame");
         for (const auto &issue : renderer->take_issues()) std::fprintf(stderr, "Capture: %s\n", issue.c_str());
         std::vector<std::uint8_t> pixels;
         for (int attempt = 0; attempt < 600 && pixels.empty(); ++attempt) {
-            pixels = renderer->readback_viewport();
+            pixels = ui || touch ? renderer->readback_with_ui(capture_width, capture_height) : renderer->readback_viewport();
             if (pixels.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (pixels.empty()) return fail(ErrorCode::Internal, "--capture: the frame could not be read back");
@@ -438,14 +567,23 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
     }
     std::ostream &state = state_file.is_open() ? static_cast<std::ostream &>(state_file) : std::cout;
 
-    auto opened = PlayerGame::open(std::move(files.value()));
+    options.aspect = double(args.capture_width) / double(args.capture_height);
+    const auto pack = files.value(); // For textures_problem(); the game takes the other.
+    auto opened = PlayerGame::open(std::move(files.value()), false, args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr);
     if (!opened) return failed(opened.error().message);
     auto &game = *opened.value();
 
     HeadlessCapture capture;
+    capture.capture_width = unsigned(args.capture_width);
+    capture.capture_height = unsigned(args.capture_height);
+    capture.ui = args.capture_ui;
+    capture.touch = args.capture_touch;
     if (!args.capture.empty()) {
         if (auto started = capture.start(exe.parent_path()); !started) return failed(started.error().message);
+        if (const auto problem = textures_problem(pack, capture.renderer->texture_formats()); !problem.empty()) return failed("--capture: " + problem);
         capture.file = args.capture;
+        if (const auto &c = game.settings().highlight) capture.renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
+        if (args.capture_touch) game.set_highlight(false); // As the Android host.
         options.capture_tick = args.capture_tick;
         options.capture = [&](PlayerGame &g, const renderer::Frame &frame) { return capture.capture(g, frame); };
     }
@@ -454,10 +592,42 @@ int run_headless_player(const Arguments &args, const fs::path &exe, LogFile &log
         std::fprintf(stderr, "%s\n", m.c_str());
     };
 
-    if (auto ran = run_headless(game, options, state); !ran) return failed(ran.error().message);
+    // What is about a line of the input file names the file.
+    if (auto ran = run_headless(game, options, state); !ran)
+        return failed((ran.error().message.starts_with("line ") ? path_text(args.input) + ": " : std::string()) + ran.error().message);
     log.write("stop", "The headless run ended after " + std::to_string(args.ticks) + " ticks");
     std::fflush(stderr);
     return 0;
+}
+
+// --test: the project's script tests, as script_test.h says.
+int run_test_player(const Arguments &args) {
+    const auto failed = [](const std::string &message) {
+        std::fprintf(stderr, "%s\n", message.c_str());
+        std::fflush(stderr);
+        return 2;
+    };
+    // The project is opened once first, so that what is wrong with it is said once and not for each test.
+    if (const auto files = open_game_folder(args.project); !files) return failed(files.error().message);
+    const auto tests = find_script_tests(args.project, args.only);
+    if (!tests) return failed(tests.error().message);
+    if (tests.value().empty()) return failed("The project " + path_text(args.project) + " has no tests: they are its Tests/*.test files (docs/SCRIPT_TESTS.md)");
+    std::vector<TestResult> results;
+    TestCounts counts;
+    for (const auto &test : tests.value()) {
+        results.push_back(run_script_test(args.project, test));
+        counts.add(results.back());
+        std::printf("%s\n", result_text(results.back()).c_str());
+        std::fflush(stdout);
+    }
+    std::printf("%s\n", counts.text().c_str());
+    std::fflush(stdout);
+    if (!args.results.empty()) {
+        std::ofstream out(args.results, std::ios::binary | std::ios::trunc);
+        out << remote::to_json(results_json(results)) << '\n';
+        if (!out.flush()) return failed("The results file " + path_text(args.results) + " cannot be written");
+    }
+    return counts.errors ? 2 : counts.failed ? 1 : 0;
 }
 
 int run_player(int argc, wchar_t **argv) {
@@ -488,12 +658,14 @@ int run_player(int argc, wchar_t **argv) {
     const auto given = [&](std::initializer_list<std::wstring_view> names) {
         return std::any_of(argv + 1, argv + argc, [&](const wchar_t *arg) { return std::ranges::find(names, std::wstring_view(arg)) != names.end(); });
     };
-    if (given({L"--headless"})) attach_console();
-    if (given({L"--headless", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick"})) dialogs = false;
+    if (given({L"--headless", L"--test"})) attach_console();
+    if (given({L"--headless", L"--test", L"--only", L"--results", L"--no-dialogs", L"--hidden", L"--scene", L"--ticks", L"--input", L"--state", L"--state-every", L"--capture", L"--capture-tick", L"--capture-size", L"--capture-ui", L"--capture-touch"})) dialogs = false;
 
     auto parsed = parse_arguments(argc, argv);
-    if (!parsed) return fatal(parsed.error().message);
-    const Arguments args = parsed.value();
+    if (!parsed) return fatal(parsed.error().message) + (given({L"--test"}) ? 1 : 0); // 2: not a failed test.
+    Arguments args = parsed.value();
+    if (args.test) return run_test_player(args);
+    if (args.interaction_proof) args.project = exe_folder / interaction_proof_folder;
     if (args.headless) return run_headless_player(args, exe, log);
     dialogs = dialogs && !args.no_dialogs;
     if (args.hidden) {
@@ -539,7 +711,10 @@ int run_player(int argc, wchar_t **argv) {
             return fatal("The game's materials folder (" + path_text(exe_folder / "materials") + ") has no " + std::string(name) + ". Copy the whole folder the game came in.");
     }
 
-    auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty()); // What scripts cost goes in the perf log alone.
+    const auto pack = files.value(); // For textures_problem(); the game takes the other.
+    // In steps: the window shows a loading screen meanwhile.
+    auto opened = PlayerGame::open(std::move(files.value()), !args.perf_log.empty(), // What scripts cost goes in the perf log alone.
+                                   args.interaction_proof ? std::make_shared<ProofKeys>() : nullptr, Loading::InSteps);
     if (!opened) return fatal(opened.error().message);
     auto &game = *opened.value();
     for (const auto &m : game.take_messages()) log.write("game", m);
@@ -611,7 +786,9 @@ int run_player(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         return fatal(std::string("The game's graphics could not start: ") + e.what() + ". Update the graphics driver, then start the game again.");
     }
+    if (const auto problem = textures_problem(pack, renderer->texture_formats()); !problem.empty()) return fatal(problem);
     renderer->set_vsync(settings.vsync);
+    if (const auto &c = game.settings().highlight) renderer->set_outline_color(float((*c)[0]), float((*c)[1]), float((*c)[2]));
     GameInput input;
     input.sensitivity = settings.mouse_sensitivity;
     input.invert_y = settings.invert_y;
@@ -621,11 +798,16 @@ int run_player(int argc, wchar_t **argv) {
     StateLog state_log;
     if (!args.game_log.empty()) state_log.out.open(args.game_log);
     PerformanceLog performance;
+    LoadingLog loading_log(program_start);
+    game.set_preparer([&](const renderer::Frame &frame, const renderer::ResourceRegistry &registry, std::chrono::nanoseconds budget) { return renderer->prepare(*frame, registry, budget); });
+    PictureTiming timing({.ticks = args.time_pictures});
+    std::size_t picture_width = 0, picture_height = 0; // What the pictures were timed at.
     std::optional<std::chrono::steady_clock::time_point> perf_run_start;
     bool ended_by_ticks = false;
     std::uint64_t rendered = 0;
     std::string last_frame_error;
     int captures = 0;
+    bool loading_captured = false;
     // F12 asked for a capture: kept until a frame is drawn, as Filament skips frames while the GPU catches up, as it
     // does just after the window changes to fullscreen.
     bool capture_asked = false;
@@ -633,6 +815,7 @@ int run_player(int argc, wchar_t **argv) {
     log.write("info", "Window " + std::to_string(settings.width) + "x" + std::to_string(settings.height) + (args.hidden ? ", hidden" : settings.fullscreen ? ", fullscreen" : ", windowed") +
                           (settings.vsync ? ", vsync on" : ", vsync off"));
 
+    bool press_play = args.interaction_proof; // No menu to click through: the proof is the room.
     while (!game.quit()) {
         glfwPollEvents();
         if (glfwWindowShouldClose(host.window)) break; // The settings are saved as they change, so closing loses nothing.
@@ -659,16 +842,29 @@ int run_player(int argc, wchar_t **argv) {
             } else if (perf_run_start && args.perf_ticks && game.timing().ticks >= args.perf_ticks) {
                 ended_by_ticks = true;
                 break;
+            } else if (timing.measuring()) { // The run ends when they are all timed, whatever its seconds.
+            } else if (perf_run_start && !args.time_pictures.empty() && timing.done()) {
+                break;
             } else if (perf_run_start && now - *perf_run_start >= std::chrono::duration<double>(args.perf_run_seconds)) break;
         }
-        if (input.captured) game.set_input(input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed)));
+        if (input.captured) {
+            const auto frame_input = input.feed(host.window, game.game(), std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed));
+            game.set_input(frame_input);
+        }
         const auto update_start = std::chrono::steady_clock::now();
         const auto scripts_before = game.timing().scripts;
-        game.update(elapsed);
+        if (!timing.measuring()) game.update(elapsed);
         const auto update_took = std::chrono::steady_clock::now() - update_start;
         const auto scripts_took = game.timing().scripts - scripts_before;
         if (auto *g = game.game()) g->update_view();
         for (const auto &m : game.take_messages()) log.write("game", m);
+        for (const auto &load : game.take_load_reports()) log.write("info", load_text(load));
+        if (!game.load_failure().empty()) return fatal(game.load_failure());
+        const bool loading = game.loading();
+        if (press_play && !loading) {
+            press_play = false;
+            (void)game.choose(Choice::Play);
+        }
 
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);
@@ -678,6 +874,7 @@ int run_player(int argc, wchar_t **argv) {
             style = host.base_style;
             style.ScaleAllSizes(scale);
             style.FontScaleDpi = scale / host.font_scale;
+            renderer->set_outline_width(2 * scale);
         }
         state_log.write(game, input, settings, width, height);
 
@@ -702,13 +899,10 @@ int run_player(int argc, wchar_t **argv) {
         const float unit = ImGui::GetFontSize() / 13;
         const ImVec2 center{origin.x + size.x / 2, origin.y + size.y / 2};
         const Screen screen = game.screen();
-        if (game.game() && screen != Screen::Start && screen != Screen::Settings) {
-            HudOptions hud;
-            const std::string ready_title = hud_title(game.settings().name);
-            hud.title = ready_title.c_str();
-            hud.overlays = false;
-            (void)draw_game_hud(game.game()->hud(), origin, size, input.captured, hud);
-        }
+        const bool loading_screen = game.loading_screen();
+        if (loading_screen) hud_loading(draw, origin, size, unit, game.settings().name.c_str(), game.loading_fraction());
+        else if (loading) {} // A moment: the last picture stays, with nothing to press over it.
+        else if (screen != Screen::Start && screen != Screen::Settings) draw_play(draw, game, origin, size, input.captured, input.gamepad, page_picture(*renderer, game.content(), game.run().chooser()));
         // The menus: a dimmed scene, a title, and a column of buttons.
         std::optional<Choice> chosen;
         float y = center.y;
@@ -725,18 +919,24 @@ int run_player(int argc, wchar_t **argv) {
             }
             ImGui::PopFont();
         };
-        if (screen == Screen::Start) {
+        if (loading) {
+        } else if (screen == Screen::Start) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 130));
             hud_centered(draw, {center.x, center.y - 150 * unit}, 64 * unit, white, game.settings().name.c_str(), size.x * 0.9f);
             buttons(center.y - 70 * unit);
+            const std::string keys = hud_keys(*game.input_bindings(), input.gamepad);
             hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim,
-                         "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
+                         !args.interaction_proof && !keys.empty() ? keys.c_str()
+                         : args.interaction_proof ? "W A S D walk   |   Mouse look   |   Shift faster   |   E use   |   Tab next   |   G put down   |   V other view   |   Esc pause"
+                         : "W A S D move   |   Mouse look   |   Left mouse fire   |   Space jump   |   Shift sprint   |   R reload   |   E use   |   Esc pause", size.x * 0.94f);
             const std::string version = "Version " + game.settings().version;
             hud_text(draw, {origin.x + 16 * unit, origin.y + size.y - 28 * unit}, 14 * unit, dim, version.c_str());
         } else if (screen == Screen::Paused) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 160));
             hud_centered(draw, {center.x, center.y - 170 * unit}, 54 * unit, white, "PAUSED");
             buttons(center.y - 110 * unit);
+            if (const std::string keys = hud_keys(*game.input_bindings(), input.gamepad, false); !keys.empty())
+                hud_centered(draw, {center.x, origin.y + size.y - 40 * unit}, 17 * unit, dim, keys.c_str(), size.x * 0.94f);
         } else if (screen == Screen::Ended && game.game()) {
             draw->AddRectFilled(origin, {origin.x + size.x, origin.y + size.y}, IM_COL32(6, 9, 14, 150));
             const auto ending = hud_ending(game.game()->hud());
@@ -808,13 +1008,44 @@ int run_player(int argc, wchar_t **argv) {
         ImGui::Render();
         ui_map.flush();
 
+        if (loading) { // The scene is not drawn until all of it is there; what is on the screen is the UI alone.
+            const auto render_start = std::chrono::steady_clock::now();
+            const bool drawn = renderer->render_ui(ImGui::GetDrawData(), unsigned(width), unsigned(height));
+            // A hidden run with a --capture-dir keeps a picture of the loading screen half way, to look at.
+            if (drawn && args.hidden && !args.capture_dir.empty() && !loading_captured && loading_screen && game.loading_fraction() >= 0.5) {
+                loading_captured = true;
+                std::error_code ec;
+                fs::create_directories(args.capture_dir, ec);
+                if (auto png = remote::encode_png(renderer->readback_ui(unsigned(width), unsigned(height)), unsigned(width), unsigned(height)); png) {
+                    std::ofstream out(args.capture_dir / "loading.png", std::ios::binary);
+                    out.write(reinterpret_cast<const char *>(png.value().data()), std::streamsize(png.value().size()));
+                } else log.write("warning", "The loading screen could not be captured: " + png.error().message);
+            }
+            for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
+            if (drawn) loading_log.drawn(true);
+            performance.loading(std::chrono::steady_clock::now() - render_start, update_took, render_start - build_start);
+            if (!drawn) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
         auto frame = game.frame(double(width) / double(height));
         if (!frame && frame.error().message != last_frame_error) {
             last_frame_error = frame.error().message;
             log.write("error", "The frame could not be drawn: " + last_frame_error);
         }
+        if (frame && perf_run_start) timing.offer(frame.value(), game.timing().ticks);
+        if (timing.measuring()) {
+            picture_width = std::size_t(width); picture_height = std::size_t(height);
+            timing.step([&](const renderer::FrameSnapshot &shot, renderer::PicturePart part, unsigned count) {
+                return renderer->time_pictures(shot, game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height), part, count);
+            });
+            if (timing.done()) renderer->end_timing();
+            continue;
+        }
         const auto render_start = std::chrono::steady_clock::now();
         const bool drawn = frame && renderer->render(*frame.value(), game.resources(), ImGui::GetDrawData(), unsigned(width), unsigned(height));
+        // The proof's hidden run has nobody to press F12: it takes one picture, a second in. No other timed run does, as reading a
+        // frame back would be in its times.
+        if (args.interaction_proof && args.hidden && !args.capture_dir.empty() && perf_run_start && captures == 0 && game.timing().ticks >= 60) capture_asked = true;
         if (capture_asked && drawn) {
             capture_asked = false;
             const auto file = args.capture_dir / ("capture-" + std::to_string(++captures) + ".ppm");
@@ -826,7 +1057,12 @@ int run_player(int argc, wchar_t **argv) {
             } catch (const std::exception &e) { log.write("warning", std::string("The capture failed: ") + e.what()); }
         }
         for (const auto &issue : renderer->take_issues()) log.write("warning", issue);
-        if (drawn) ++rendered;
+        if (drawn) {
+            ++rendered;
+            const bool counting = !loading_log.complete();
+            loading_log.drawn(false);
+            if (counting && loading_log.complete()) log.write("info", loading_log.text());
+        }
         performance.rendered(drawn, std::chrono::steady_clock::now() - render_start, update_took, scripts_took, render_start - build_start, renderer->stats(),
                              game.run().physics().body_count(), game.run().animation().stats().animators);
         if (rendered == 1 && drawn && !perf_run_start) {
@@ -844,6 +1080,7 @@ int run_player(int argc, wchar_t **argv) {
             return 1;
         }
         std::ofstream more(args.perf_log, std::ios::app);
+        loading_log.write(more);
         int width = 0, height = 0;
         glfwGetFramebufferSize(host.window, &width, &height);
         more << "window " << width << 'x' << height << "\nhidden " << (args.hidden ? 1 : 0) << "\nvsync " << (settings.vsync ? 1 : 0) << '\n';
@@ -851,7 +1088,19 @@ int run_player(int argc, wchar_t **argv) {
         if (perf_run_start)
             more << "perf_run_s " << std::chrono::duration<double>(std::chrono::steady_clock::now() - *perf_run_start).count() << "\nphase "
                  << (game.game() ? gameplay::to_string(game.game()->phase()) : "none") << '\n';
+        write_memory(more, count_memory(renderer->stats(), renderer->largest_assets(game.resources(), max_largest_assets), game.content()), renderer->texture_formats());
+        if (!args.time_pictures.empty() && !timing.done()) more << "picture check: nothing was timed, the run ended before its last tick\n";
+        if (timing.done() && !args.time_pictures.empty())
+            for (const auto &line : timing.lines(std::to_string(picture_width) + "x" + std::to_string(picture_height), std::to_string(picture_width) + "x" + std::to_string(picture_height)))
+                more << line << '\n';
         if (const auto scripts = game.script_costs()) write_script_costs(more, scripts->scene, scripts->costs, scripts->limits, scripts->memory);
+        if (!args.time_pictures.empty() && !timing.done()) {
+            const std::string problem = "--time-pictures: nothing was timed, the run ended at tick " + std::to_string(game.timing().ticks) + ", before its last frame to time, " +
+                                        std::to_string(args.time_pictures.back()) + ". Give --perf-run more seconds";
+            std::fprintf(stderr, "%s\n", problem.c_str());
+            log.write("error", problem);
+            return 1;
+        }
     }
     log.write("stop", "The game ended normally");
     return 0;
@@ -864,8 +1113,8 @@ int wmain(int argc, wchar_t **argv) {
     } catch (const std::exception &e) {
         const std::string message = std::string("The game stopped because of an error: ") + e.what();
         std::fprintf(stderr, "%s\n", message.c_str());
-        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless" || std::wstring_view(arg) == L"--hidden"; }))
+        if (std::none_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--no-dialogs" || std::wstring_view(arg) == L"--headless" || std::wstring_view(arg) == L"--test" || std::wstring_view(arg) == L"--hidden"; }))
             MessageBoxW(nullptr, wide(message).c_str(), L"Error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
-        return 1;
+        return std::any_of(argv + 1, argv + argc, [](const wchar_t *arg) { return std::wstring_view(arg) == L"--test"; }) ? 2 : 1;
     }
 }

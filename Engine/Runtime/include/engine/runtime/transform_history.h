@@ -38,7 +38,8 @@ public:
     // Whether the entity moved (not teleported) in the last tick.
     bool moving(EntityId id) const { return moved_.contains(id); }
     // The entity's local transform as drawn at `alpha` (0: where the last tick found it, 1: where it left it); its scene
-    // transform when it did not move. Empty for no such entity.
+    // transform when it did not move, or when a host has moved it since. One that a host has only turned since (a look, of a
+    // camera the tick turned too) is drawn at the blend with that turn on top. Empty for no such entity.
     std::optional<Transform> drawn_local(const Scene &, EntityId, double alpha) const;
     // Its world transform as drawn: its own and its ancestors' drawn locals composed. Empty when neither it nor an
     // ancestor moved in the last tick, so callers use its scene transform unchanged, to the bit. The first call for a

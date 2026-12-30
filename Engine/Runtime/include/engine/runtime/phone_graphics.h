@@ -9,10 +9,13 @@
 // Windows player or the editor. No Android here, so it is tested on Windows; the host is Engine/Android/src/phone_host.h.
 #include <engine/core/Result.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::runtime {
 
@@ -31,7 +34,16 @@ struct PhoneGraphics {
     bool autopilot = false;      // The game plays itself, where it can (for measuring); where it cannot, Play is pressed for it.
     int skinned = -1;            // Of a horde, the nearest agents drawn with a skeleton of their own; -1 leaves the engine's number.
     std::string scene;           // The scene the game opens with, by its name in Game.project; empty for the game's own.
+    // For measuring (Milestone 14, slice 0; docs/PLAYER.md, "On a phone").
+    std::vector<std::uint64_t> time_pictures; // The ticks whose frames are timed (picture_timing.h); empty for none.
+    bool resume = false;                      // Resume is pressed for a game that paused, once the app is in front again.
+    int fill_memory = 0;                      // Takes memory until the app has this many MiB in all, or the phone warns; 0 for none.
 };
+inline constexpr int max_fill_memory = 1220; // MiB. The user allowed 1.2 GiB (1228) on the phone, and dumpsys counts about 5 more than the app.
+inline constexpr std::size_t max_timed_pictures = 8;
+// Ticks as --time-pictures and the time_pictures extra give them: "300,1500,2700", whole numbers from 1 up, each above the
+// one before, at most max_timed_pictures.
+Result<std::vector<std::uint64_t>> parse_timed_ticks(std::string_view text);
 
 // What a project's phone_graphics line sets.
 struct ProjectPhoneGraphics {

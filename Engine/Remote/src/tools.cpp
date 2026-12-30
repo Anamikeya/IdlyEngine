@@ -11,10 +11,20 @@ namespace {
 
 // Every tool of plan section 2.3. Slice 2 ran the read tools, slice 3 the rest; all run now.
 constexpr std::array tools{
+    // ---- Guide (Milestone 14, slice T3): the relay answers it itself, with or without an editor ----
+    ToolSpec{"guide", "Guide",
+             "How to build a game with this engine: a short answer with an example, for a topic or a word (\"triggers\", \"door\"), a Lua "
+             "function (\"engine.raycast\", with its signature) or a tool (\"entity_set\"). Ask before guessing a name. With nothing asked it "
+             "lists the topics. Works without an open editor.",
+             R"({"type":"object","properties":{)"
+             R"("about":{"type":"string","description":"The topic, word, Lua function or tool."})"
+             R"(},"additionalProperties":false})",
+             false, true},
     // ---- Editor ----
     ToolSpec{"editor_status", "Editor",
              "What the editor has open and is doing: the project, the scene and its file, unsaved changes, the play state "
-             "and tick, the number of entities, the selection, the undo history, and whether the user is busy in the editor.",
+             "and tick, the number of entities, the selection, the undo history, whether the user is busy in the editor, and "
+             "the memory the assets take, with the largest of them.",
              R"({"type":"object","properties":{},"additionalProperties":false})",
              false, true},
     ToolSpec{"log_read", "Editor",
@@ -46,7 +56,7 @@ constexpr std::array tools{
              "and which components each has. Filter by name and by component.",
              R"({"type":"object","properties":{)"
              R"("filter":{"type":"string","description":"Only entities whose name contains this text (any case)."},)"
-             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Only entities with this component."},)"
+             R"("component":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances","interact"],"description":"Only entities with this component."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many entities (default and most 200)."})"
              R"(},"additionalProperties":false})",
@@ -54,7 +64,8 @@ constexpr std::array tools{
     ToolSpec{"entity_get", "Scene",
              "One entity in full: name, parent, children, where it is in the world, and each component as the Inspector's "
              "text (\"COMPONENT Mesh\" then one \"property value\" a line), which entity_set accepts back. An instance set also gives "
-             "its count, its bounds in the world and its instance_revision; instances_get gives its placements.",
+             "its count, its bounds in the world and its instance_revision; instances_get gives its placements. An interactive object's component "
+             "(\"COMPONENT Interactive Object\") names its .object file, its key, the states it starts with and its links.",
              R"({"type":"object","properties":{)"
              R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"Its name, when it is the only one with that name; give id or name."})"
@@ -62,26 +73,29 @@ constexpr std::array tools{
              false, true},
     ToolSpec{"entity_create", "Scene",
              "Creates an entity, one undo step named \"MCP: Create <name>\". Optionally under a parent, at a position, with a "
-             "built-in mesh and components given as the Inspector's text.",
+             "built-in mesh and components given as the Inspector's text. With object it places an .object file instead: the entity, and a child for "
+             "each part line of the file, with the model and collider the line names.",
              R"({"type":"object","properties":{)"
              R"("name":{"type":"string","description":"The new entity's name."},)"
              R"("parent":{"type":"integer","minimum":0,"maximum":18446744073709551615,"description":"The parent's id; 0 or none for the root."},)"
-             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z in metres."},)"
-             R"("mesh":{"type":"string","enum":["none","cube","sphere","plane"],"description":"A built-in mesh (default cube)."},)"
+             R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z in metres. With object: the point in the world it stands on."},)"
+             R"("object":{"type":"string","description":"An .object file's path or hex id, to place. Its key is made from the file's name."},)"
+             R"("mesh":{"type":"string","enum":["none","cube","sphere","plane"],"description":"A built-in mesh (default cube). Not with object."},)"
              R"("components":{"type":"array","items":{"type":"string"},"description":"Components as entity_get gives them, one text each; each Collider adds a collider, in order. All are checked before the entity is made."})"
              R"(},"required":["name"],"additionalProperties":false})",
              true, true},
     ToolSpec{"entity_set", "Scene",
              "Changes an entity in one undo step: its name, its transform, a component given as the Inspector's text "
-             "(only the properties named change; a component it lacks is added), or removes a component.",
+             "(only the properties named change; a component it lacks is added), or removes a component. "
+             "For an interactive object the answer has problems: what is now wrong with it, and problems_elsewhere: with those linked to it.",
              R"({"type":"object","properties":{)"
              R"("id":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("name":{"type":"string","description":"A new name."},)"
              R"("position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local position x, y, z."},)"
              R"("rotation":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local rotation as Euler angles in degrees, x, y, z."},)"
              R"("scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Local scale x, y, z."},)"
-             R"("component":{"type":"string","description":"One component as entity_get gives it: \"COMPONENT <name>\" then \"<property> <value>\" lines, \"BEHAVIOR <type>\" then \"<key> <number>\" lines, or \"SCRIPT <ref>\" then \"<property> <value>\" lines."},)"
-             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances"],"description":"Removes this component."},)"
+             R"("component":{"type":"string","description":"One component as entity_get gives it: \"COMPONENT <name>\" then \"<property> <value>\" lines, \"BEHAVIOR <type>\" then \"<key> <number>\" lines, or \"SCRIPT <ref>\" then \"<property> <value>\" lines. \"COMPONENT Interactive Object\" takes the lines object <hex id>, key \"name\", state <name> <value> and link <state> \"<key>\" <its state>; - in place of the last value takes a state or a link away."},)"
+             R"("remove":{"type":"string","enum":["mesh","camera","light","body","collider","environment","behavior","emitter","animator","attach","ragdoll","script","instances","interact"],"description":"Removes this component."},)"
              R"("index":{"type":"integer","minimum":0,"description":"Which collider a Collider in \"component\" changes (a further Collider block the next one; the count adds one), or which collider or behavior \"remove\" removes, counting from 0 (default 0). A BEHAVIOR text goes to the behavior of its type."})"
              R"(},"required":["id"],"additionalProperties":false})",
              true, true},
@@ -148,7 +162,7 @@ constexpr std::array tools{
              true, true},
     ToolSpec{"scene_save", "Scene",
              "Saves the open scene to its file, or to another scene file of the project. Overwriting a file other than the "
-             "open scene's needs confirm: true.",
+             "open scene's needs confirm: true. Writing a file is not an undo step, and it saves the user's unsaved changes too.",
              R"({"type":"object","properties":{)"
              R"("scene":{"type":"string","description":"Save as this scene of the project instead."},)"
              R"("confirm":{"type":"boolean","description":"Overwrite an existing file."})"
@@ -158,22 +172,22 @@ constexpr std::array tools{
     ToolSpec{"assets_list", "Assets",
              "The project's assets, a page at a time: id, path (relative to Assets/) and type.",
              R"({"type":"object","properties":{)"
-             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","unknown"],"description":"Only assets of this type."},)"
+             R"("type":{"type":"string","enum":["mesh","texture","material","environment","effect","script","animgraph","object","unknown"],"description":"Only assets of this type."},)"
              R"("filter":{"type":"string","description":"Only assets whose path contains this text (any case)."},)"
              R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts (default 0)."},)"
              R"("limit":{"type":"integer","minimum":1,"maximum":500,"description":"At most this many (default 200)."})"
              R"(},"additionalProperties":false})",
              false, true},
     ToolSpec{"asset_info", "Assets",
-             "One asset: id, path, type, size, import state and which entities of the scene use it; a material's values and "
-             "a script's declared properties.",
+             "One asset: id, path, type, size, import state and which entities of the scene use it; a material's values, "
+             "a script's declared properties, a model's box in metres and its clips with their seconds, and what an .object file holds.",
              R"({"type":"object","properties":{)"
              R"("asset":{"type":"string","description":"Its path relative to Assets/, or its 16-digit hex id."})"
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"asset_assign", "Assets",
-             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter, a script, or an "
-             "animation graph to its Animator. One undo step.",
+             "Gives an entity an asset: a model or texture to its mesh, a material, an effect to an emitter, a script, an "
+             "animation graph to its Animator, or an .object file, which makes it an interactive object. One undo step.",
              R"({"type":"object","properties":{)"
              R"("entity":{"type":"integer","minimum":1,"maximum":18446744073709551615,"description":"The entity's id."},)"
              R"("asset":{"type":"string","description":"The asset's path or hex id."},)"
@@ -181,7 +195,7 @@ constexpr std::array tools{
              R"(},"required":["entity","asset"],"additionalProperties":false})",
              true, true},
     ToolSpec{"material_create", "Assets",
-             "Creates a material file under materials/ and returns its path and id.",
+             "Creates a material file under materials/ and returns its path and id. A new file, not an undo step.",
              R"({"type":"object","properties":{)"
              R"("name":{"type":"string","description":"The file's name, without .material."},)"
              R"("text":{"type":"string","description":"Values as the .material file holds them, one \"key value\" a line."})"
@@ -195,9 +209,9 @@ constexpr std::array tools{
              R"(},"required":["asset","text"],"additionalProperties":false})",
              true, true},
     // ---- Scripts ----
-    ToolSpec{"script_read", "Scripts", "A Lua script's or an animation graph's (.animgraph) text, as its file holds it.",
+    ToolSpec{"script_read", "Scripts", "The text of a Lua script, an animation graph (.animgraph), an object file (.object) or a script test (Tests/<name>.test), as its file holds it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's or graph's path (such as \"Scripts/door.lua\" or \"Animation/Hero.animgraph\") or hex id."})"
+             R"("asset":{"type":"string","description":"The file's path (such as \"Scripts/door.lua\", \"Animation/Hero.animgraph\", \"objects/chair.object\" or \"Tests/chair.test\") or hex id."})"
              R"(},"required":["asset"],"additionalProperties":false})",
              false, true},
     ToolSpec{"script_check", "Scripts",
@@ -205,12 +219,13 @@ constexpr std::array tools{
              "findings are the script checker's: misspelled names, wrong arguments and names the project lacks, each with its "
              "line, column and a suggestion; advice, so ok can be true beside them. "
              "An animation graph's text (.animgraph) is read as it would be saved: its error with the line, or its states, "
-             "parameters and transitions; with model, the clips it names that the model lacks. A new Scripts/<name>.lua or "
-             "<folder>/<name>.animgraph can be checked before script_write makes it.",
+             "parameters and transitions; with model, the clips it names that the model lacks. So is an object file's (.object): its states, points, places "
+             "and actions, each action in a sentence. A script test's (Tests/<name>.test) is read for mistakes, not played. A new Scripts/<name>.lua, "
+             "<folder>/<name>.animgraph, <folder>/<name>.object or Tests/<name>.test can be checked before script_write makes it.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's or graph's path or hex id, or the path a new one will have (\"Scripts/Door.lua\", \"Animation/Hero.animgraph\")."},)"
+             R"("asset":{"type":"string","description":"The file's path or hex id, or the path a new one will have (\"Scripts/Door.lua\", \"Animation/Hero.animgraph\", \"objects/chair.object\", \"Tests/chair.test\")."},)"
              R"("text":{"type":"string","description":"The text to check."},)"
-             R"("model":{"type":"string","description":"For a graph: a model's path or hex id whose clips the graph's clip names are checked against."})"
+             R"("model":{"type":"string","description":"For a graph or an object file: a model's path or hex id whose clips the clip names in it are checked against."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
              false, true},
     ToolSpec{"scripts_check", "Scripts",
@@ -223,11 +238,12 @@ constexpr std::array tools{
     ToolSpec{"script_write", "Scripts",
              "Checks Lua text, then saves it as the script's file; in Play the running scripts reload it. Its findings (as "
              "script_check gives them) do not stop the save. An animation graph's "
-             "text is checked and saved the same way, and the animators using it start it again from the next frame. "
-             "Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
-             "Scripts/<name>.lua or <folder>/<name>.animgraph is created.",
+             "text is checked and saved the same way, and the animators using it start it again from the next frame. So is an object file's (.object), which the running game goes by from its next tick, "
+             "and a script test's (Tests/<name>.test), which tests_run plays. Overwriting an existing file needs confirm: true (its old text comes back in the result); a new "
+             "Scripts/<name>.lua, <folder>/<name>.animgraph, <folder>/<name>.object or Tests/<name>.test is created. Writing a file is not an undo step, but "
+             "for changing an .object file that is there.",
              R"({"type":"object","properties":{)"
-             R"("asset":{"type":"string","description":"The script's or graph's path or hex id."},)"
+             R"("asset":{"type":"string","description":"The file's path or hex id."},)"
              R"("text":{"type":"string","description":"The new text."},)"
              R"("confirm":{"type":"boolean","description":"Overwrite the file."})"
              R"(},"required":["asset","text"],"additionalProperties":false})",
@@ -260,6 +276,56 @@ constexpr std::array tools{
              "entity, script instances and their properties, script errors and issues.",
              R"({"type":"object","properties":{},"additionalProperties":false})",
              false, true},
+    // ---- Interactive objects (Milestone 14, slice 5b) ----
+    ToolSpec{"interactions_list", "Play",
+             "The scene's interactive objects, while editing and in Play: each one's key, states, points and places in the world, and its "
+             "actions with whether a character can do each now, or why not; what is wrong with them (problems); and the characters: posture, "
+             "what they do and hold. While editing it is what a game started now would answer.",
+             R"({"type":"object","properties":{)"
+             R"("object":{"type":"string","description":"Only this one: its key (\"chair\"), its name if no other has it, or its id (\"31\")."},)"
+             R"("near":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"A point in the world: the nearest first."},)"
+             R"("radius":{"type":"number","minimum":0,"maximum":100000,"description":"With near: only those within so many metres."},)"
+             R"("actor":{"type":"string","description":"The character that is asked about: name, key or id. None: the played one."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where the page starts: the cursor a previous call returned (default 0)."},)"
+             R"("limit":{"type":"integer","minimum":1,"maximum":100,"description":"At most this many objects (default 20)."})"
+             R"(},"additionalProperties":false})",
+             false, true},
+    ToolSpec{"interaction_use", "Play",
+             "In Play: has a character do an action of an interactive object, as the player's key would, and runs ticks until it is done, stays "
+             "(sitting, reading) or fails. A character walks at most 10 m to a thing. Answers with the steps it went through and their ticks, and the states that changed. leave gets the character out "
+             "of what it stays in. A script that stops on the way ends the ticks: outcome is stopped, and the action goes on with debug_continue and step.",
+             R"({"type":"object","properties":{)"
+             R"("object":{"type":"string","description":"Its key (\"chair\"), its name if no other has it, or its id (\"31\")."},)"
+             R"("action":{"type":"string","description":"The action's name in the object file (\"sit\")."},)"
+             R"("actor":{"type":"string","description":"The character: name, key or id. None: the played one."},)"
+             R"("leave":{"type":"boolean","description":"In place of object and action: get out of what the character stays in, or break off what it does."},)"
+             R"("ticks":{"type":"integer","minimum":1,"maximum":3600,"description":"Run at most this many ticks of 1/60 s (default 1500); the action then goes on with step."})"
+             R"(},"additionalProperties":false})",
+             true, true},
+    ToolSpec{"interaction_set", "Play",
+             "In Play: gives an interactive object's state a value, and with it the states linked to it. Its parts then move as when a character "
+             "does it, in the ticks that follow; with at_once they are there at once, whoever is in the way.",
+             R"({"type":"object","properties":{)"
+             R"("object":{"type":"string","description":"Its key (\"drawer\"), its name if no other has it, or its id (\"31\"). A character with a character file too."},)"
+             R"("state":{"type":"string","description":"The state's name in the object file."},)"
+             R"("value":{"type":"string","description":"One of the state's values."},)"
+             R"("at_once":{"type":"boolean","description":"Without the movement (default false)."})"
+             R"(},"required":["object","state","value"],"additionalProperties":false})",
+             true, true},
+    ToolSpec{"interaction_preview", "Play",
+             "While editing: plays an action of an interactive object on a copy of the scene and shows the character at one moment of it, as a picture and in "
+             "centimetres: how far the palm is from its grip and how much further the arm would get, the feet over the floor, the hips over the seat, and what "
+             "the body goes into. worst has the same over the whole action, to_mend what is out of the ordinary. The way to fit an object to the body; "
+             "nothing in the scene changes.",
+             R"({"type":"object","properties":{)"
+             R"("object":{"type":"string","description":"Its key (\"chair\"), its name if no other has it, or its id (\"31\")."},)"
+             R"("action":{"type":"string","description":"The action's name in the object file (\"sit\")."},)"
+             R"("tick":{"type":"integer","minimum":0,"maximum":10000,"description":"The moment, in ticks of 1/60 s from the beginning (phases says what is when). None: where it stays, else where the hand touches."},)"
+             R"("view":{"type":"string","enum":["side","other_side","front","back","above","editor"],"description":"Where the picture is taken from, by the way the character faces; the nearest free view to it is taken where something is in the way, and from above it goes no higher than a ceiling (default side)."},)"
+             R"("picture":{"type":"boolean","description":"false: the numbers alone."},)"
+             R"("width":{"type":"integer","minimum":64,"maximum":1024,"description":"The picture's width (default 640)."})"
+             R"(},"required":["object","action"],"additionalProperties":false})",
+             false, true, true},
     ToolSpec{"script_profile", "Play",
              "What the scripts of the running game cost, or those of the last run after stop: the costliest first, by script (each "
              "with its costliest callback and entity), by callback or by entity. \"own\" leaves out applying scene changes and "
@@ -273,6 +339,17 @@ constexpr std::array tools{
              R"("limit":{"type":"integer","minimum":1,"maximum":200,"description":"At most this many rows (default 20)."})"
              R"(},"additionalProperties":false})",
              false, true},
+    ToolSpec{"tests_run", "Play",
+             "Runs the project's script tests (Tests/*.test: a scene, input and what must then be true; docs/SCRIPT_TESTS.md) and says "
+             "for each whether it passed, failed or has an error, with the file, line, tick, what was expected and what there was. Each "
+             "plays the project's files as saved in a game of its own: the open scene, its undo history and Play are untouched, and "
+             "unsaved changes are not tested (the answer says when there are any). The editor stands still meanwhile, so a "
+             "call stops after about two seconds: call again with next_cursor for the rest.",
+             R"({"type":"object","properties":{)"
+             R"("only":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":200,"description":"Only these test files (\"Tests/goal.test\") and tests by name; all of the project's when not given."},)"
+             R"("cursor":{"type":"integer","minimum":0,"description":"Where to go on: the next_cursor of the call before, with the same \"only\" (default 0)."})"
+             R"(},"additionalProperties":false})",
+             false, true, true},
     // ---- Debugger (Milestone 13) ----
     ToolSpec{"debug_breakpoints", "Debugger",
              "Sets the lines of one script where Play stops, in place of those you set for it before; the user's own breakpoints "
@@ -314,9 +391,10 @@ constexpr std::array tools{
              R"(},"required":["how"],"additionalProperties":false})",
              true, true},
     // ---- View ----
-    ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide.",
+    ToolSpec{"viewport_capture", "View", "The viewport as a PNG image, at most 1024 pixels wide; with ui what is drawn over it too, in Play the game's HUD.",
              R"({"type":"object","properties":{)"
-             R"("width":{"type":"integer","minimum":64,"maximum":1024,"description":"The image's width (default the viewport's, at most 1024)."})"
+             R"("width":{"type":"integer","minimum":64,"maximum":1024,"description":"The image's width (default the viewport's, at most 1024)."},)"
+             R"("ui":{"type":"boolean","description":"With what is drawn over the scene: the HUD, its hints and pages in Play, the editor's marks while editing."})"
              R"(},"additionalProperties":false})",
              false, true},
     ToolSpec{"camera_focus", "View", "Frames entities in the editor's view.",
@@ -424,7 +502,7 @@ Json tool_list() {
     Json list = Json::array();
     for (const auto &tool : tools) {
         Json annotations = Json::object({{"readOnlyHint", !tool.changes}, {"openWorldHint", false}});
-        // Every scene change is one undo step; saving a scene or a script writes over a file, and needs confirm: true.
+        // Every scene change is one undo step. Saving a scene or a script writes over a file, which undo does not bring back.
         if (tool.changes) annotations.set("destructiveHint", tool.name == "scene_save" || tool.name == "script_write");
         list.push(Json::object({{"name", tool.name},
                                 {"description", tool.ready ? std::string(tool.description) : std::string(tool.description) + " (Not available yet in this build.)"},

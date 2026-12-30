@@ -1,9 +1,9 @@
 // The headless runner's loop and its state JSON (Milestone 10, slice 1).
+#include "input_checks.h"
 #include <engine/player/headless.h>
 #include <engine/player/run_logs.h>
 #include <string>
 #include <type_traits>
-#include <variant>
 
 namespace engine::player {
 
@@ -91,7 +91,155 @@ void write_game(JsonWriter &w, const runtime::PlaySession &run, const gameplay::
     w.end_object();
 }
 
+// Milestone 14: who is doing what with which thing, and how the things are.
+void write_interactions(JsonWriter &w, const Scene &scene, const gameplay::Interactions &things, const gameplay::InteractionChooser *chooser) {
+    const auto named = [&](EntityId id) {
+        const auto record = scene.inspect(id);
+        w.key("entity").unsigned_integer(id);
+        w.key("name").string(record ? record->name : std::string());
+    };
+    const auto key_of = [&](EntityId id) {
+        const auto view = scene.view(id);
+        const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+        return interact ? interact->key : std::string();
+    };
+    const auto states = [&](EntityId id) {
+        w.key("states").begin_object();
+        if (const auto data = things.data(id))
+            for (const auto &state : data->states) w.key(state.name).string(things.state(id, state.name).value_or(""));
+        w.end_object();
+    };
+    const auto activity = [&](const gameplay::InteractionActivity &a, const std::optional<gameplay::InteractionPage> &page) {
+        if (!a.object) {
+            w.null();
+            return;
+        }
+        w.begin_object();
+        w.key("object").string(a.key);
+        w.key("entity").unsigned_integer(a.object);
+        w.key("action").string(a.action);
+        w.key("step").string(gameplay::to_string(a.step));
+        w.key("ticks").unsigned_integer(a.ticks);
+        w.key("leaving").boolean(a.leaving);
+        if (page && page->object == a.object) { // Slice 3b: only of what is being read.
+            w.key("page").unsigned_integer(page->number);
+            w.key("pages").unsigned_integer(page->count);
+        }
+        w.end_object();
+    };
+    std::set<EntityId> people;
+    for (const auto &actor : things.actors())
+        if (scene.contains(actor.entity)) people.insert(actor.entity);
+    for (const EntityId id : scene.with<InteractComponent>())
+        if (const auto data = things.data(id); data && data->character) people.insert(id);
+    w.begin_object();
+    w.key("actors").begin_array();
+    for (const EntityId id : people) {
+        const auto actor = things.actor(id);
+        w.begin_object();
+        named(id);
+        w.key("posture").string(actor.posture);
+        w.key("body");
+        const auto page = things.reading(id);
+        activity(actor.body, page);
+        w.key("hands");
+        activity(actor.hands, page);
+        w.key("holding").begin_object(); // Slice 3a: what is in the hands, by its key.
+        for (std::size_t h = 0; h < 2; ++h) {
+            w.key(h == 0 ? "left" : "right");
+            if (!actor.holding[h]) w.null();
+            else w.string(key_of(actor.holding[h]));
+        }
+        w.end_object();
+        states(id);
+        w.key("refused");
+        if (actor.last) w.null();
+        else w.begin_object().key("why").string(gameplay::to_string(actor.last.refusal)).key("text").string(actor.last.text).end_object();
+        w.end_object();
+    }
+    w.end_array();
+    w.key("objects").begin_array();
+    for (const EntityId id : things.objects()) {
+        const auto view = scene.view(id);
+        const auto *interact = view ? view->get<InteractComponent>() : nullptr;
+        w.begin_object();
+        named(id);
+        w.key("key").string(interact ? interact->key : std::string());
+        states(id);
+        if (const auto data = things.data(id); data && data->carry(assets::ObjectCarry::Where::Hand)) {
+            const auto by = things.held(id);
+            w.key("held_by");
+            if (by) w.unsigned_integer(by->actor);
+            else w.null();
+            const auto in = things.lies_in(id);
+            w.key("lies_in");
+            if (in && !in->place.empty()) w.begin_object().key("key").string(key_of(in->object)).key("place").string(in->place).end_object();
+            else w.null();
+        }
+        w.key("reserved").begin_array();
+        for (const auto &r : things.reservations()) {
+            if (r.object != id) continue;
+            using What = gameplay::InteractionReservation::What;
+            w.begin_object();
+            w.key("what").string(r.what == What::Point ? "point" : r.what == What::State ? "state" : "part");
+            w.key("name").string(r.name);
+            w.key("actor").unsigned_integer(r.actor);
+            w.end_object();
+        }
+        w.end_array();
+        w.end_object();
+    }
+    w.end_array();
+    // What a keeper would keep of the scene now (slice 3b): Interactions::remember().
+    w.key("remembered").begin_object();
+    for (const auto &[name, value] : things.remember().values) w.key(name).string(value);
+    w.end_object();
+    // What the played character's Interact is for, and the lines a player reads (slice 2d).
+    if (chooser) {
+        const auto &offer = chooser->offer();
+        w.key("target");
+        if (offer.target) w.begin_object().key("entity").unsigned_integer(offer.target).key("key").string(offer.key).end_object();
+        else w.null();
+        w.key("offers").begin_array();
+        for (const auto &line : offer.lines) {
+            w.begin_object();
+            w.key("entity").unsigned_integer(line.object);
+            w.key("action").string(line.action);
+            w.key("text").string(line.text);
+            w.key("why_not");
+            if (line.why.empty()) w.null();
+            else w.string(line.why);
+            w.key("marked").boolean(line.marked);
+            w.end_object();
+        }
+        w.end_array();
+        w.key("way_out");
+        if (offer.way_out.empty()) w.null();
+        else w.begin_object().key("text").string(offer.way_out).key("marked").boolean(offer.way_out_marked).end_object();
+        w.key("suspended").boolean(chooser->suspended());
+    }
+    w.end_object();
+}
+
 } // namespace
+
+std::string no_object(const gameplay::Interactions &things, const Scene &scene, const std::string &key) {
+    std::vector<std::string> keys;
+    for (const EntityId id : things.objects())
+        if (const auto view = scene.view(id))
+            if (const auto *interact = view->get<InteractComponent>(); interact && !interact->key.empty()) keys.push_back(interact->key);
+    const std::string text = "there is no object with the key \"" + key + "\"";
+    if (keys.empty()) return text + ": the scene's objects have no keys";
+    if (const std::string hint = did_you_mean(key, keys); !hint.empty()) return text + hint;
+    std::string some;
+    for (std::size_t i = 0; i < keys.size() && i < 12; ++i) some += (i ? ", \"" : "\"") + keys[i] + "\"";
+    return text + ": there are " + some + (keys.size() > 12 ? " and others" : "");
+}
+
+void write_game_state(JsonWriter &w, const runtime::PlaySession &run) {
+    if (const auto *g = run.game()) write_game(w, run, *g);
+    else w.null();
+}
 
 void write_state(JsonWriter &w, std::uint64_t tick, const PlayerGame &game) {
     StateSource source;
@@ -114,8 +262,7 @@ void write_state(JsonWriter &w, const StateSource &source) {
     w.key("screen").string(source.screen);
     w.key("paused").boolean(run.paused());
     w.key("game");
-    if (const auto *g = run.game()) write_game(w, run, *g);
-    else w.null();
+    write_game_state(w, run);
 
     // Every named entity, in the scene's order: its own transform (relative to its parent) and where it is in the world.
     const auto snapshot = run.scene().snapshot();
@@ -217,6 +364,11 @@ void write_state(JsonWriter &w, const StateSource &source) {
         for (const auto &problem : *source.content_problems) w.string(problem);
     w.end_array();
     w.key("physics_error").string(run.physics_error());
+    // Only a scene with objects has this, so other games' states stay as they were.
+    if (const auto *things = run.interactions()) {
+        w.key("interactions");
+        write_interactions(w, run.scene(), *things, run.chooser());
+    }
     w.end_object();
 }
 
@@ -226,28 +378,89 @@ std::string state_json(std::uint64_t tick, const PlayerGame &game) {
     return w.text();
 }
 
-Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std::ostream &state_lines) {
-    if (options.ticks == 0) return fail(ErrorCode::InvalidArgument, "A headless run needs at least one tick");
-    if (options.capture && (options.capture_tick == 0 || options.capture_tick > options.ticks))
-        return fail(ErrorCode::InvalidArgument, "The capture tick must be from 1 to " + std::to_string(options.ticks));
-    const auto said = [&] {
-        for (const auto &m : game.take_messages())
-            if (options.message) options.message(m);
-    };
+Result<void> begin_headless(PlayerGame &game) {
     // Each frame follows a whole tick: drawn as that tick left it, not between it and the one before.
     game.set_interpolation(false);
     if (game.screen() == Screen::Start)
         if (const auto played = game.choose(Choice::Play); !played) return played.error();
-    said();
+    return {};
+}
+
+Result<void> headless_use(PlayerGame &game, const TickInput &given, const std::function<void(const std::string &)> &refused) {
+    for (const auto &use : given.uses) {
+        const auto error = [&](const std::string &what) { return fail(ErrorCode::NotFound, "line " + std::to_string(use.line) + ": " + what); };
+        auto *things = game.run().interactions();
+        const auto &scene = game.run().scene();
+        if (!things) return error("the scene has nothing that can be used: no entity has an Interact component");
+        const EntityId object = things->find(use.object);
+        if (!object) return error(no_object(*things, scene, use.object));
+        const auto data = things->data(object);
+        if (data && !data->action(use.action)) {
+            std::vector<std::string> names;
+            for (const auto &action : data->actions) names.push_back(action.id);
+            std::string all;
+            for (const auto &name : names) all += (all.empty() ? "" : ", ") + name;
+            return error("the object \"" + use.object + "\" has no action '" + use.action + "': " + (all.empty() ? "it has none" : "it has " + all) + did_you_mean(use.action, names));
+        }
+        const auto *g = game.game();
+        EntityId actor = 0;
+        if (use.actor.empty()) {
+            actor = g ? g->controlled() : 0;
+            if (!actor) return error("nobody is played here: say who does it, as use \"" + use.object + "\" " + use.action + " as \"Ann\"");
+        } else {
+            std::vector<std::string> names;
+            std::size_t found = 0;
+            scene.for_each([&](const EntityView &e) {
+                if (!g || !g->is_character(e.id())) return;
+                names.push_back(e.name());
+                if (e.name() != use.actor) return;
+                actor = e.id();
+                ++found;
+            });
+            if (!found) return error("there is no character named \"" + use.actor + "\"" + did_you_mean(use.actor, names));
+            if (found > 1) return error(std::to_string(found) + " characters are named \"" + use.actor + "\"");
+        }
+        if (const auto answer = things->use(actor, object, use.action); !answer && refused)
+            refused("line " + std::to_string(use.line) + ": " + scene.inspect(actor)->name + " did not begin '" + use.action + "' on \"" + use.object + "\": " + gameplay::to_string(answer.refusal) + ", " + answer.text);
+    }
+    return {};
+}
+
+Result<renderer::Frame> headless_tick(PlayerGame &game, const TickInput &given, double aspect) {
+    // As the window's loop: the mouse's look and the keys, the update, then the view and the frame.
+    if (auto *g = game.game(); g && game.screen() == Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
+    game.set_input(given.input);
+    game.update(runtime::PlaySession::fixed_step);
+    if (auto *g = game.game()) g->update_view();
+    return game.frame(aspect);
+}
+
+Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std::ostream &state_lines) {
+    if (options.ticks == 0) return fail(ErrorCode::InvalidArgument, "A headless run needs at least one tick");
+    if (options.capture && (options.capture_tick == 0 || options.capture_tick > options.ticks))
+        return fail(ErrorCode::InvalidArgument, "The capture tick must be from 1 to " + std::to_string(options.ticks));
+    std::optional<InputChecks> checks;
+    if (!options.input.checks().empty()) checks.emplace(game, options.input.checks(), options.message);
+    // What the game said, and the input's `expect` lines after that tick; an error ends the run.
+    const auto look = [&](std::uint64_t tick) -> Result<void> {
+        if (checks) {
+            const auto wrong = checks->after(tick);
+            if (wrong.empty()) return {};
+            state_lines << state_json(tick, game) << '\n';
+            state_lines.flush();
+            return fail(ErrorCode::Conflict, wrong);
+        }
+        for (const auto &m : game.take_messages())
+            if (options.message) options.message(m);
+        return {};
+    };
+    if (const auto begun = begin_headless(game); !begun) return begun;
+    if (const auto seen = look(0); !seen) return seen;
     for (std::uint64_t tick = 1; tick <= options.ticks; ++tick) {
         const auto given = options.input.at(tick);
-        // As the window's loop: the mouse's look and the keys, the update, then the view and the frame.
-        if (auto *g = game.game(); g && game.screen() == Screen::Playing && (given.look_x != 0 || given.look_y != 0)) g->look(given.look_x, given.look_y);
-        game.set_input(given.input);
-        game.update(runtime::PlaySession::fixed_step);
-        if (auto *g = game.game()) g->update_view();
-        auto frame = game.frame(options.aspect);
-        said();
+        if (const auto used = headless_use(game, given, options.message); !used) return used;
+        auto frame = headless_tick(game, given, options.aspect);
+        if (const auto seen = look(tick); !seen) return seen;
         if ((options.state_every > 0 && tick % options.state_every == 0) || tick == options.ticks) {
             state_lines << state_json(tick, game) << '\n';
             if (!state_lines) return fail(ErrorCode::Internal, "The state could not be written");
@@ -258,6 +471,8 @@ Result<void> run_headless(PlayerGame &game, const HeadlessOptions &options, std:
         }
     }
     state_lines.flush();
+    if (checks)
+        if (const auto wrong = checks->undecided(); !wrong.empty()) return fail(ErrorCode::Conflict, wrong);
     return {};
 }
 

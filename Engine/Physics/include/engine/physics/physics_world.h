@@ -128,6 +128,18 @@ public:
 	// How far along `translation` the capsule can sweep, as a fraction in [0, 1]. Surfaces it already overlaps do not
 	// stop it: collide_mover and solve_planes push it out of those.
 	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RayFilter& filter = {}) const;
+	// Whether anything solid touches a capsule at `origin` or has it inside (b3World_OverlapShape, Milestone 14). Unlike
+	// collide_mover, which gives no plane for a box or hull the capsule's segment runs through. A mesh is its surface
+	// alone: a capsule wholly within a closed one touches nothing. True too for what cannot be asked, such as an origin
+	// that is not finite: no answer is never "free".
+	[[nodiscard]] bool overlap_capsule(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
+	// The same of one body alone, with its colliders as built, as if it stood at `pose`. Nothing is moved.
+	[[nodiscard]] bool overlap_capsule_with(BodyHandle body, const Pose& pose, Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
+	// The bodies that are solid where such a capsule is, each once, with its user key. Empty for what cannot be asked.
+	[[nodiscard]] std::vector<std::pair<BodyHandle, std::uint64_t>> touched_by(Vec3 origin, const MoverCapsule& capsule, const RayFilter& filter = {}) const;
+	// The same two for a box whose middle and turn are `box` (Milestone 14, slice 2c).
+	[[nodiscard]] bool overlap_box(const Pose& box, Vec3 half_extents, const RayFilter& filter = {}) const;
+	[[nodiscard]] bool overlap_box_with(BodyHandle body, const Pose& pose, const Pose& box, Vec3 half_extents, const RayFilter& filter = {}) const;
 	[[nodiscard]] PhysicsResult<float> mass(BodyHandle body) const;
 	[[nodiscard]] PhysicsResult<bool> is_awake(BodyHandle body) const;
 	[[nodiscard]] PhysicsResult<std::uint64_t> user_key(BodyHandle body) const;

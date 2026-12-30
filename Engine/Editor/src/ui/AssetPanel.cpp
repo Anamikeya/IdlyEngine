@@ -42,6 +42,7 @@ ImU32 type_color(assets::AssetType type) {
     case assets::AssetType::Effect: return IM_COL32(55, 185, 200, 255);
     case assets::AssetType::Script: return IM_COL32(215, 200, 70, 255);
     case assets::AssetType::AnimGraph: return IM_COL32(220, 105, 150, 255);
+    case assets::AssetType::Object: return IM_COL32(175, 125, 85, 255);
     default: return IM_COL32(120, 120, 120, 255);
     }
 }
@@ -54,6 +55,7 @@ const char *type_label(assets::AssetType type) {
     case assets::AssetType::Effect: return "EFFECT";
     case assets::AssetType::Script: return "SCRIPT";
     case assets::AssetType::AnimGraph: return "ANIMGRAPH";
+    case assets::AssetType::Object: return "OBJECT";
     default: return "?";
     }
 }
@@ -65,6 +67,7 @@ assets::AssetType type_from_name(std::string_view name) {
     if (name == "effect") return assets::AssetType::Effect;
     if (name == "script") return assets::AssetType::Script;
     if (name == "animgraph") return assets::AssetType::AnimGraph;
+    if (name == "object") return assets::AssetType::Object;
     return assets::AssetType::Unknown;
 }
 bool has_text(std::string_view text, std::string_view wanted) {
@@ -271,13 +274,13 @@ void EditorUI::asset_item_input(const assets::AssetMetadata &meta) {
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (meta.type == assets::AssetType::Mesh) report(session.place_asset(meta.id), "Model added to the scene");
         else if (meta.type == assets::AssetType::Material || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Script ||
-                 meta.type == assets::AssetType::AnimGraph)
+                 meta.type == assets::AssetType::AnimGraph || meta.type == assets::AssetType::Object)
             registry.run("Asset.Edit");
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload(asset_payload, &meta.id.value, sizeof meta.id.value);
         ImGui::Text("%s", file_name_of(meta.path).c_str());
-        ImGui::TextDisabled(meta.type == assets::AssetType::Mesh || meta.type == assets::AssetType::Effect ? "Drop on the view to place it, or on a field" : "Drop on a matching field");
+        ImGui::TextDisabled(meta.type == assets::AssetType::Mesh || meta.type == assets::AssetType::Effect || meta.type == assets::AssetType::Object ? "Drop on the view to place it, or on a field" : "Drop on a matching field");
         ImGui::EndDragDropSource();
     }
     asset_tooltip(meta);
@@ -464,8 +467,8 @@ void EditorUI::asset_browser_contents() {
     ImGui::SetNextItemWidth(px(140));
     ImGui::InputTextWithHint("##asset-search", "Search assets", asset_search.data(), asset_search.size());
     mark("Asset.Search");
-    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script", "AnimGraph"};
-    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script, assets::AssetType::AnimGraph};
+    constexpr const char *chip_names[] = {"Model", "Image", "Material", "HDR", "Effect", "Script", "AnimGraph", "Object"};
+    constexpr assets::AssetType chip_types[] = {assets::AssetType::Mesh, assets::AssetType::Texture, assets::AssetType::Material, assets::AssetType::Environment, assets::AssetType::Effect, assets::AssetType::Script, assets::AssetType::AnimGraph, assets::AssetType::Object};
     for (std::size_t i = 0; i < std::size(chip_names); ++i) {
         flow(button_width(chip_names[i]));
         if (asset_chips[i]) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(type_color(chip_types[i])));

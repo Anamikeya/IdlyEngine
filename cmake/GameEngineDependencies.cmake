@@ -228,6 +228,36 @@ if(GAMEENGINE_WITH_GNS)
 	endif()
 endif()
 
+# ---- Texture encoders ----------------------------------------------------------------------------
+# What packing a game compresses its textures with (Milestone 14, slice 6a), from folders inside the pinned Filament checkout:
+# Arm's astcenc, whole, as tinyexr carries it (Apache 2.0), and stb_dxt.h (public domain or MIT). Only engine_package links it.
+# Built for SSE4.1 and POPCNT, which processors have had since about 2008 and packing asks for before it starts: AVX2 writes the
+# same bytes only 1 to 14 % sooner (docs/evidence/m14-textures). A phone packs nothing, so an Android build has none.
+set(_astcenc "${GAMEENGINE_RESOURCES_DIR}/filament/third_party/tinyexr/deps/astcenc")
+set(_stb_dxt "${GAMEENGINE_RESOURCES_DIR}/filament/third_party/stb")
+if(NOT ANDROID AND EXISTS "${_astcenc}/astcenc.h" AND EXISTS "${_stb_dxt}/stb_dxt.h")
+	file(GLOB _astcenc_files "${_astcenc}/*.cpp")
+	add_library(gameengine_texture_encoders STATIC ${_astcenc_files})
+	target_include_directories(gameengine_texture_encoders SYSTEM PUBLIC "${_astcenc}" "${_stb_dxt}")
+	if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+		target_compile_definitions(gameengine_texture_encoders PRIVATE ASTCENC_SSE=41 ASTCENC_AVX=0 ASTCENC_POPCNT=1 ASTCENC_F16C=0)
+		if(NOT MSVC)
+			target_compile_options(gameengine_texture_encoders PRIVATE -msse4.1 -mpopcnt)
+		endif()
+	endif()
+	if(MSVC)
+		target_compile_options(gameengine_texture_encoders PRIVATE /w)
+	else()
+		target_compile_options(gameengine_texture_encoders PRIVATE -w)
+	endif()
+	set_target_properties(gameengine_texture_encoders PROPERTIES FOLDER "ThirdParty")
+	message(STATUS "Texture encoders: Filament's astcenc and stb_dxt")
+else()
+	message(STATUS "Texture encoders: none in this build (it cannot compress a game's textures)")
+endif()
+unset(_astcenc)
+unset(_stb_dxt)
+
 # ---- meshoptimizer ----------------------------------------------------------------------------
 # Levels of detail of models (Milestone 12, slice 3) are made by meshoptimizer 0.18, the copy the pinned Filament carries
 # in third_party/meshoptimizer and builds as its target `meshoptimizer` with its own flags. A second target over the same

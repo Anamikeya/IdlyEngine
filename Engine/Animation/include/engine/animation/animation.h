@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -52,19 +53,25 @@ private:
 	std::unique_ptr<Impl> impl_;
 };
 
+class CharacterRig; // character_rig.h
+
 // The clips of a model bound to a rig: the rig's own model, or another whose joints have the same names (D4; there is
 // no retargeting). A joint the clips do not move holds its rest transform. Rotations between keys follow glTF's
 // spherical interpolation: keys are added where ozz's normalized lerp would lag it. Immutable once built.
 class ClipSet {
 public:
-	// Fails when no joint name of the source skeleton is in the rig, or a clip cannot be built (keys out of order).
+	// Fails when no joint name of the source skeleton is in the rig, or a clip cannot be built (keys out of order, or
+	// released: AssetDatabase::release_clip_keys). `layered` says by name which clips also get the animation of what they
+	// add to a pose, as large as the clip itself (Milestone 14, slice 6c); null: all. The others can be layered too: the
+	// difference is then taken as they play, within some 1e-4 of the same pose.
 	static Result<std::shared_ptr<const ClipSet>> build(std::shared_ptr<const Rig> rig, const assets::MeshSkin& source,
-		std::span<const assets::AnimationClip> clips);
+		std::span<const assets::AnimationClip> clips, const std::function<bool(std::string_view)>& layered = {});
 	~ClipSet();
 	ClipSet(const ClipSet&) = delete;
 	ClipSet& operator=(const ClipSet&) = delete;
 
 	[[nodiscard]] std::size_t size() const noexcept;
+	[[nodiscard]] std::size_t byte_size() const noexcept; // What the built animations take.
 	[[nodiscard]] const std::string& name(std::size_t clip) const;
 	[[nodiscard]] double duration(std::size_t clip) const; // Seconds; 0 for a single pose.
 	[[nodiscard]] std::optional<std::size_t> find(std::string_view name) const;
@@ -133,6 +140,56 @@ struct TwoBoneIK {
 	std::array<float, 3> bend_axis{0, 0, 1}; // In the middle joint's own space: turning about it opens the chain.
 	double weight = 1;              // 0 leaves the chain as animated; within [0, 1].
 	double soften = 1;              // Below 1 the chain stops short of straight; within (0, 1].
+	// Set, how the end joint is turned in the world (x, y, z, w), as far as `weight` says: a foot stays flat on the floor, and
+	// keeps its heading while the body above it turns (Milestone 14, slice 1c). Not set, it goes along with the joint above it,
+	// as a foot at the end of a shin.
+	std::optional<std::array<double, 4>> end_rotation;
+	// Set, neither the end joint nor a point that goes along with it is lower in the world than this, however little `weight`
+	// says: two clips whose feet are both on the floor have them in it half way from one to the other (Milestone 14, slice 5b).
+	struct Floor {
+		double end = 0, tip = 0;           // World heights.
+		std::array<double, 3> tip_at{};    // From the end joint, turned as it is, in the world's metres: the ball of a foot.
+	};
+	std::optional<Floor> floor;
+};
+
+// ---- The action layer (Milestone 14, slice 1b, plan 2.5) ----
+
+// Where an action's clip plays, over what the animator does by itself: on every joint, or on the upper body only, over that.
+enum class ActionSlot { Body, UpperBody };
+enum class Hand { Left, Right };
+
+struct ActionClip {
+	std::string clip;
+	double blend = 0.2;    // Seconds to fade in over what the slot shows; 0 cuts. A clip that ends by itself fades out as long.
+	bool loop = false;
+	bool hold = false;     // Stays on its last pose. Else a clip that does not loop fades out so that it ends with it.
+	bool mirrored = false; // Left and right changed over (CharacterRig::mirror).
+	double start = 0;      // Seconds into the clip where it begins, at most its length.
+};
+
+// A grip as a hand takes it. `rotation` (x, y, z, w) turns the grip's frame into the world: its -Z is where the fingers point
+// and its +Y is the back of the hand, the same for both hands, so a handle on a front that faces +Z needs none. Without it the
+// hand is turned as the clip has it.
+struct HandTarget {
+	Point point{}; // World space; the palm goes here, not the wrist.
+	std::optional<std::array<double, 4>> rotation;
+};
+
+struct ActionStatus {
+	ActionSlot slot = ActionSlot::Body;
+	std::string clip; // The newest one.
+	double time = 0, duration = 0;
+	double weight = 0; // Of the slot over what is below it.
+	bool loop = false, mirrored = false;
+	bool releasing = false;
+};
+
+struct HandStatus {
+	Hand hand = Hand::Left;
+	double weight = 0; // Of the reach over the clip.
+	double miss = 0;   // World metres from the palm to its grip, as posed. Not small before the weight is 1.
+	bool releasing = false;
 };
 
 struct AnimatorStatus {
@@ -151,6 +208,8 @@ struct AnimatorStatus {
 	std::string state;         // The target state; empty while a clip `play` started holds the animator.
 	std::vector<GraphParam> params;  // In the graph's order.
 	std::vector<GraphLayer> layers;  // Oldest state first, then each state's points in order; weights sum to 1.
+	std::vector<ActionStatus> actions; // The slots in use; the fields above say what plays underneath.
+	std::vector<HandStatus> hands;     // The hands reaching, left first.
 };
 
 struct Stats {
@@ -210,6 +269,43 @@ public:
 	// Replaces the entity's IK chains; empty removes them. Applied after the clips on every update.
 	Result<void> set_ik(std::uint64_t entity, std::vector<TwoBoneIK> chains);
 
+	// ---- The action layer (Milestone 14, slice 1b) ----
+	// Over the graph or the clip (and a layered flinch), which play on underneath and hear nothing of it: when an action ends
+	// or is released they show again, with no transition to write. An action plays at its own pace, one second a second
+	// whatever the animator's speed, so its time can be counted in ticks. Its clip's events are heard. The upper body is
+	// turned as its clip has it in the model, not on the hips below it: a clip that leans from the hips leans there too.
+	// New clips and restart() end all of it; a new authored clip or graph does not. set_paused() holds it all with the rest, and
+	// an animator that does not play (AnimatorInput::playing) refuses actions and reaches with InvalidState.
+	//
+	// Who the animator is: needed for the upper body, a mirrored clip and the hands. Built on the animator's own rig. Null
+	// takes it away and ends its actions. The same one again: nothing. Clips on another rig take it away too, also on an equal
+	// one built again, as after the model was imported again: then it has to be given again.
+	Result<void> set_character(std::uint64_t entity, std::shared_ptr<const CharacterRig> character);
+	Result<void> play_action(std::uint64_t entity, ActionSlot slot, const ActionClip& action);
+	// Stops the newest clip where it is, or lets it go on: a reaching clip straightens up again right after its touch, so it
+	// waits there while the hand pulls. Fades go on meanwhile, but one the clip began itself because it ends is taken back;
+	// let go on, it then takes its whole fade. One asked for with release_action() is not. InvalidState for an empty slot.
+	Result<void> stop_action(std::uint64_t entity, ActionSlot slot, bool stopped);
+	// Fades a slot out over `blend` seconds, from whatever weight it has. An empty slot: nothing.
+	Result<void> release_action(std::uint64_t entity, ActionSlot slot, double blend = 0.2);
+	// Puts a palm on a grip, over the clips, in `blend` seconds; a hand that reached for something else goes over from there.
+	// Asked for twice before an update(), only the last counts: a hand goes on from where the last update() posed it.
+	// Ask 0.25 s before the clip touches: for PickUp_Table, which touches at 0.28 s, that is as it begins. 0.15 s in the
+	// middle of that arm's own swing makes a jerk of it (docs/evidence/m14-proof/).
+	Result<void> reach(std::uint64_t entity, Hand hand, const HandTarget& grip, double blend = 0.25);
+	// The grip now, for one that moves, as a drawer's: given each tick before update(). InvalidState when the hand does not reach.
+	Result<void> move_grip(std::uint64_t entity, Hand hand, const HandTarget& grip);
+	// Where the clips alone had the grip's frame of a reaching hand in the newest pose, in the model: what a hand that carries
+	// something swings along with. Nothing for a hand that does not reach, or before its first pose.
+	[[nodiscard]] std::optional<HandTarget> hand_in_clips(std::uint64_t entity, Hand hand) const;
+	// Gives the hand back to the clips. Meanwhile it stays where the last update() posed it on the character, and follows the
+	// grip no longer. One that no update() has posed yet is the clips' at once.
+	Result<void> release_hand(std::uint64_t entity, Hand hand, double blend = 0.2);
+	// Animators whose joints are solved for points in the world, and where such an entity is in this tick, which a host says
+	// before update(). From then on, while they are solved, set_animators() does not move it: poses follow ticks, not frames.
+	[[nodiscard]] std::vector<std::uint64_t> solved() const;
+	void place(std::uint64_t entity, const Matrix& world);
+
 	// ---- Animation graphs (Milestone 11, plan 2.2) ----
 	// On a graph animator, update() first takes at most one transition (`any` ones first, then the target state's own,
 	// each in file order; an `any` one never into the state already targeted), then clears every trigger, then advances
@@ -243,6 +339,10 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 };
+
+// A clip's pose at a time, clamped to its length; mirrored when a character is given. Null for no such clip, or a character
+// of another rig. What a character will look like when a hand has to touch, asked before anything plays.
+[[nodiscard]] Pose clip_pose(const ClipSet& clips, std::size_t clip, double seconds, const CharacterRig* mirrored_by = nullptr);
 
 // A pose in which something else places some joints, as a ragdoll's bodies do (D7). `placed` holds a model-space
 // transform for each joint it moves and nothing for the rest, which keep their transform relative to their parent from

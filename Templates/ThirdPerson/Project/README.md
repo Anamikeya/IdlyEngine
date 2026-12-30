@@ -18,7 +18,15 @@ graph (Milestone 11), a `third_person_camera` behind it, and a test level to the
 - **Scripts.** `Assets/Scripts/CharacterAnimation.lua` starts a roll on the Roll action: it fires the graph's `roll`
   trigger and carries the character for 1.1 s. `Assets/Scripts/Goal.lua` shows "Goal reached" on the HUD when the
   Player gets to the Goal entity, then wins the game.
-- **A check.** `Tests/walk_to_goal.txt` is a recorded walk to the goal for the headless player:
+- **Tests.** `Tests/level.test` says in plain text what must stay true: the walk reaches the goal and wins, a jump lands, a
+  roll ends, the high step stops the character. Run them after a change:
+
+  ```powershell
+  <engine bin>\engine_player.exe --test . | Out-Host
+  ```
+
+  Add your own there or in another `.test` file in `Tests/` (the engine's `docs/SCRIPT_TESTS.md`). They are not packaged.
+- **A recorded walk.** `Tests/walk_to_goal.txt`, which the first test plays, is a recorded walk to the goal for the headless player:
 
   ```powershell
   <engine bin>\engine_player.exe --headless . --input Tests\walk_to_goal.txt --ticks 900 | Out-Null
@@ -45,6 +53,9 @@ editor says so. An assistant reads, checks and changes the graph with MCP's `scr
 
 ## Asking an assistant to extend it
 
+A project made in the editor has an `AGENTS.md`, the assistant's guide: the commands above with their full paths, the tools, the
+mistakes to avoid. What is said here is about this level.
+
 This folder has a `.mcp.json` for Claude Code: it starts the engine's MCP relay, `engine_mcp.exe`, which drives the
 editor that has this project open (the engine's `docs/MCP.md`).
 
@@ -60,10 +71,10 @@ editor that has this project open (the engine's `docs/MCP.md`).
    - "Add a door across the corridor that slides open when the Player comes within 3 m: a script on the door."
    - "Move the goal to the top of the new platform, then play to it with game_input and show me a capture."
 
-   Every change the assistant makes is a named undo step (`MCP: Create Platform`...), so **Edit > Undo** takes it back;
-   it saves only when asked (`scene_save`). It can play the game in your editor (`play`, `game_input`,
+   Every change the assistant makes to the level is a named undo step (`MCP: Create Platform`...), so **Edit > Undo** takes it
+   back; the scripts it writes are files, which undo does not change. It saves the level only when asked (`scene_save`). It can play the game in your editor (`play`, `game_input`,
    `game_state`) and look at it (`viewport_capture`).
-5. Afterwards, rerun the recorded walk above, or ask the assistant to record a new one in `Tests/`.
+5. Afterwards, ask it to save and to run the tests (`tests_run`), and to add one for what it built.
 
 Good things to tell an assistant about this level: the floor's top is y = 0 and the way runs along -Z at x = 0; static
 boxes are an entity with a cube mesh and a Box collider (scale sets their size); slopes are boxes turned about X; the

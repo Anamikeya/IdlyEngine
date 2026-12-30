@@ -1,0 +1,126 @@
+# Tests of the room, its things and its script. From this project's folder:
+#
+#   engine_player.exe --test
+#
+# 60 ticks a second. README.md, "Tests"; the engine's docs/SCRIPT_TESTS.md has every check there is.
+
+test "The list says from the first moment how to open the door"
+tick 1: expect actor target is "door" within 5 ticks
+tick 1: expect actor marked is open within 5 ticks
+tick 60: expect object "door" door is closed
+
+test "The door opens and shuts from the garden"
+tick 10: use "door" open
+tick 11: expect object "door" door is open within 200 ticks
+tick 400: use "door" close
+tick 401: expect object "door" door is closed within 300 ticks
+tick 401: expect actor action is none within 400 ticks
+tick 800: expect "Player" x above 2.65
+tick 800: use "door" open
+tick 801: expect object "door" door is open within 200 ticks
+tick 1200: expect "Player" x above 2.65
+tick 1200: expect no error
+
+test "The door shuts and opens from inside"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-420: axis move_y 1                   # and in
+tick 500: use "door" close                    # they walk back in with it
+tick 501: expect object "door" door is closed within 400 ticks
+tick 501: expect actor action is none within 500 ticks
+tick 1010: expect "Player" x below 2.5
+tick 1010: use "door" open                    # and out with it
+tick 1011: expect object "door" door is open within 200 ticks
+tick 1011: expect actor action is none within 400 ticks
+tick 1420: expect "Player" x above 2.65
+tick 1420: expect no error
+
+test "The chair goes out and in again with nobody on it"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-520: axis move_y 1                   # and in, to the free floor beside the chair
+tick 600: use "chair" pull
+tick 601: expect object "chair" spot is out within 300 ticks
+tick 1000: use "chair" push
+tick 1001: expect object "chair" spot is tucked within 300 ticks
+tick 1001: expect actor action is none within 400 ticks
+tick 1400: expect actor posture is standing
+
+test "The folder goes back on the table, and the switch goes with it in the hand"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-520: axis move_y 1                   # and in, to the free floor beside the chair
+tick 600: use "folder" take
+tick 601: expect object "folder" held is yes within 300 ticks
+tick 1000: use "folder" put
+tick 1001: expect object "folder" held is no within 400 ticks
+tick 1400: expect object "folder" place is "table top"
+tick 1400: use "folder" take
+tick 1401: expect object "folder" held is yes within 400 ticks
+tick 1850: use "switch" off
+tick 1851: expect object "lamp" light is "off" within 400 ticks
+tick 2300: expect object "folder" held is yes
+
+test "The door waits while somebody stands in its way, and goes on when they step back"
+scene "Tests/somebody_at_the_door.scene"
+tick 10: use "door" open as "Ann"
+tick 60-95: axis move_y 1                     # the played person walks into the leaf's way
+tick 180-240: expect actor "Ann" step is enter
+tick 200-240: axis move_y -1                  # and back
+tick 241: expect actor "Ann" action is none within 200 ticks
+tick 440: expect object "door" door is open
+tick 440: expect actor "Ann" refused is none
+
+test "The door goes back when they stay there"
+scene "Tests/somebody_at_the_door.scene"
+tick 10: use "door" open as "Ann"
+tick 60-95: axis move_y 1
+tick 150: expect object "door" door is open
+tick 151: expect actor "Ann" refused is blocked within 200 ticks
+tick 400: expect object "door" door is closed
+
+test "Nobody opens the door against somebody who stands before it"
+scene "Tests/somebody_at_the_door.scene"
+tick 10: use "door" open
+tick 11: expect actor refused is no_room
+tick 200: expect "Ann" near 3.3 0 0.9 within 0.01 m
+
+test "The drawer is locked until the folder has been read"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-520: axis move_y 1                   # and in, to the free floor beside the chair
+tick 600: use "drawer" try
+tick 601: expect actor action is try within 200 ticks
+tick 601: expect game last_event has "locked" within 300 ticks
+tick 1040: expect object "drawer" drawer is closed
+tick 1040: use "drawer" open
+tick 1041: expect actor refused is unavailable
+tick 1060: use "folder" take
+tick 1061: expect object "folder" held is yes within 300 ticks
+tick 1400: use "folder" read
+tick 1401: expect actor page is 1 within 100 ticks
+tick 1500: expect object "drawer" lock is locked      # not before they are through with it
+tick 1510: interact leave
+tick 1511: expect object "drawer" lock is unlocked within 60 ticks
+tick 1511: expect game last_event is "Something clicks in the chest" within 60 ticks
+tick 1600: use "drawer" open
+tick 1601: expect object "drawer" drawer is open within 400 ticks
+
+test "One sits where there is room, and not on the books"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-520: axis move_y 1                   # and in, to the free floor beside the chair
+tick 600: use "edge_left" sit
+tick 601: expect actor refused is not_clear
+tick 610: use "edge_right" sit
+tick 611: expect actor posture is sitting within 500 ticks
+
+test "The switch works the lamp, off and on again"
+tick 1: expect object "lamp" light is "on"
+tick 10: use "door" open
+tick 300-344: axis move_x -1                  # to before the doorway, which the door has come clear of
+tick 350-420: axis move_y 1                   # and in
+tick 500: use "switch" off
+tick 501: expect object "lamp" light is "off" within 300 ticks
+tick 900: use "switch" on
+tick 901: expect object "lamp" light is "on" within 300 ticks

@@ -6,6 +6,8 @@
 #include <engine/commands/CommandBus.hpp>
 #include <engine/effects/particles.h>
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/interaction_choice.h>
+#include <engine/gameplay/interactions.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/renderer/RenderSnapshot.hpp>
 #include <engine/runtime/game_content.h>
@@ -36,6 +38,12 @@ struct SimulationTiming {
     std::chrono::nanoseconds scripts{0}, scripts_max{0};
     // The horde's step, a part of gameplay, and what of it went into finding ways round the walls (Milestone 12, slice 6).
     std::chrono::nanoseconds horde{0}, horde_max{0}, horde_navigation{0}, horde_navigation_max{0};
+    // What characters do with things, a part of gameplay, and which clips, palms and feet show it, a part of animation, without
+    // the solving of the poses (Milestone 14, slice 2b).
+    std::chrono::nanoseconds interactions{0}, interactions_max{0}, interaction_figures{0}, interaction_figures_max{0};
+    // Ticks in which the two together took longer than what the plan allows one on a PC and on a phone (its 2.11; slice 8a).
+    static constexpr std::chrono::microseconds interactions_on_pc{200}, interactions_on_phone{1000};
+    std::uint64_t interactions_over_pc = 0, interactions_over_phone = 0;
     // Updates that ran PlaySession::max_ticks_per_update ticks and still had time left, and the game time they dropped
     // (Milestone 12, fix F5): the game ran in slow motion for that long. Real time only: a host that feeds fixed steps
     // (headless) never drops any.
@@ -46,6 +54,36 @@ struct SimulationTiming {
     // when they came, so they are 0.
     [[nodiscard]] SimulationTiming since(const SimulationTiming &before) const;
 };
+
+// How the body of somebody with a character file fits what is around it, in numbers (PlaySession::body_fit). Metres in the world.
+struct BodyFit {
+    struct Hand {
+        bool on_grip = false;     // An action has it on a point; it takes a quarter of a second to get there.
+        std::uint64_t serial = 0; // Another one for each time it goes to one.
+        double off = 0;           // From the palm to the point, while on_grip.
+        double left_over = 0;     // How much further the arm gets: 0 is a straight one.
+    };
+    struct Rests {
+        double above = 0;    // Over what is solid under it, from where it would just rest on it; less than 0: it has sunk into it.
+        EntityId entity = 0; // What that is.
+    };
+    // Legs, trunk and arms, not the head and the hands, as capsules about their bones a little thinner than a person's. What a foot
+    // stands on and what is sat on is not here for the foot and the thighs: that is in `feet` and `hips`. Only things with a collider
+    // are looked at, and of those what is drawn, where something is.
+    struct In {
+        std::string limb; // "left shin", "trunk".
+        EntityId entity = 0;
+        double depth = 0;
+        bool whole = false; // The middle of the limb is in it: it may be deeper.
+    };
+    std::array<Hand, 2> hands;                // Left, right.
+    std::array<std::optional<Rests>, 2> feet; // Nothing: no floor within two metres.
+    std::optional<Rests> hips;                // While in a posture, and on the way in and out of it.
+    std::vector<In> in;                       // The deepest first.
+};
+
+class PlaySession;
+class InteractionFigures;
 
 // PlaySession::Options. Outside the class because a nested struct's member initializers cannot serve a default argument
 // of the class's own functions (clang rejects it).
@@ -74,6 +112,9 @@ struct PlaySessionOptions {
     // Records what each script costs (Milestone 13): scripts()->runtime().costs(). It changes nothing in the game. A run
     // that goes on in another scene (load) records there from the start again.
     bool record_scripts = false;
+    // Called in each tick of a scene that has interactive objects, after the scripts and before what was asked of the objects is
+    // done, with the input the tick has: for a host that asks for something itself (the player's proof changes the view).
+    std::function<void(PlaySession &, const gameplay::InputFrame &)> before_interactions;
 };
 
 class PlaySession {
@@ -115,6 +156,18 @@ public:
     const effects::ParticleSystem &particles() const { return particles_; }
     animation::AnimationSystem &animation() { return animation_; }
     const animation::AnimationSystem &animation() const { return animation_; }
+    // What characters do with the scene's interactive objects (Milestone 14); null in a scene that has none.
+    gameplay::Interactions *interactions() const { return interactions_.get(); }
+    // Which of them the played character's Interact is for, and what can be done with it (slice 2d); null without a game too.
+    gameplay::InteractionChooser *chooser() const { return chooser_.get(); }
+    // Left, right: the foot stands where an interaction set it down (for tests of how it looks).
+    std::array<bool, 2> feet_down(EntityId character) const;
+    // How a character's body fits what it does, as it is drawn after this tick (slice 5b): for whoever fits an object to it.
+    // Nothing for one without a character file that says where its arms and legs are, and for a first person.
+    std::optional<BodyFit> body_fit(EntityId character) const;
+    // False for what an object's state hides (a `show` line): a host draws nothing of it, lights nothing with it and lets it throw no
+    // particles. Its colliders stay.
+    bool shown(EntityId id) const { return !interactions_ || interactions_->drawn(id); }
     // How the run's scene is as its last tick left it: what the tick side reads (clip events, ragdolls, attachments).
     SceneView view() const;
 
@@ -201,6 +254,12 @@ public:
     // game in slow motion (updates in a row dropped time: see slow_updates_before_warning). Each is among issues() too, so
     // hosts that log issues log them; hosts that show only some issues (the editor) show these.
     const std::vector<std::string> &warnings() const { return warnings_; }
+    // What is wrong with the scene's interactive objects now, then what went wrong with them, with whose it is (Milestone 14, slice 5a).
+    // What a changed file mends is taken out; issues() has each as it was found and keeps it. Another revision: they were looked at again.
+    const std::vector<gameplay::InteractionProblem> &interaction_findings() const { return interaction_findings_; }
+    std::uint64_t interaction_findings_revision() const { return interaction_findings_revision_; }
+    // Object files of the content may read differently now: the next tick takes them in (Interactions::files_changed).
+    void object_files_changed();
     // Clip events crossed since the last take, oldest first.
     std::vector<animation::AnimationEvent> take_events() { return std::exchange(heard_, {}); }
 
@@ -249,6 +308,7 @@ private:
     std::unique_ptr<physics::ScenePhysics> physics_;
     std::unique_ptr<gameplay::Game> game_;
     std::unique_ptr<scripting::ScriptWorld> scripts_;
+    gameplay::InputFrame tick_input_; // The interactions', kept until a tick has seen it, as the game keeps its own.
     effects::ParticleSystem particles_{1}; // The same seed each run, so a run's particles repeat.
     animation::AnimationSystem animation_; // Ticks with the game, so what gameplay plays is in step with it.
     // Entities lying as ragdolls: their bodies are in the physics; this turns them back into a pose each tick.
@@ -263,6 +323,16 @@ private:
     };
     std::map<EntityId, RagdollRun> ragdolls_;
     std::vector<std::string> issues_;
+    std::unique_ptr<gameplay::Interactions> interactions_;
+    std::unique_ptr<InteractionFigures> figures_; // Draws what they do.
+    std::unique_ptr<gameplay::InteractionChooser> chooser_;
+    bool interact_taken_ = false, next_taken_ = false, put_down_taken_ = false; // The key was the chooser's when it went down.
+    void start_interactions();
+    // Interactions' findings to issues(); `grips`: also the hands that do not get to what they grip.
+    void note_interaction_findings(bool grips);
+    std::vector<gameplay::InteractionProblem> interaction_findings_, grip_findings_, interaction_events_;
+    std::uint64_t interaction_findings_revision_ = 0;
+    bool files_changed_ = false;
     std::vector<std::string> warnings_;
     void warn(std::string warning);
     // Ticks' end: says once a run that the horde was full or clip events were dropped.

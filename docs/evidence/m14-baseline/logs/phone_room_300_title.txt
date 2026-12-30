@@ -1,0 +1,101 @@
+# phone_room_300_title: memory, district, autopilot 1, scene room_300.scene, autopilot 0, resume 1
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1241 MiB
+#   0.4 s, starting: 
+#   0.9 s, starting: Native Heap 2, Graphics 0, TOTAL PSS 19, TOTAL RSS 91, TOTAL SWAP PSS 1
+#   1.4 s, starting: Native Heap 25, GL mtrack 1, Graphics 1, TOTAL PSS 72, TOTAL RSS 164, TOTAL SWAP PSS 0
+#   1.8 s, starting: Native Heap 99, GL mtrack 2, Graphics 2, TOTAL PSS 149, TOTAL RSS 245, TOTAL SWAP PSS 0
+#   2.5 s, starting: Native Heap 196, GL mtrack 70, Graphics 74, TOTAL PSS 321, TOTAL RSS 417, TOTAL SWAP PSS 0
+#   3.0 s, starting: Native Heap 198, GL mtrack 114, Graphics 122, TOTAL PSS 373, TOTAL RSS 471, TOTAL SWAP PSS 0
+#   3.4 s, starting: Native Heap 198, GL mtrack 114, Graphics 122, TOTAL PSS 379, TOTAL RSS 478, TOTAL SWAP PSS 0
+#   3.8 s, starting: Native Heap 198, GL mtrack 114, Graphics 122, TOTAL PSS 370, TOTAL RSS 469, TOTAL SWAP PSS 0
+#   4.1 s, starting: Native Heap 198, GL mtrack 114, Graphics 122, TOTAL PSS 370, TOTAL RSS 469, TOTAL SWAP PSS 0
+#   4.5 s, starting: Native Heap 178, EGL mtrack 10, GL mtrack 183, Graphics 207, TOTAL PSS 438, TOTAL RSS 548, TOTAL SWAP PSS 0
+#   4.9 s, starting: Native Heap 178, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 449, TOTAL RSS 559, TOTAL SWAP PSS 0
+#   5.4 s, starting: Native Heap 179, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 449, TOTAL RSS 559, TOTAL SWAP PSS 0
+#   5.7 s, starting: Native Heap 166, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 437, TOTAL RSS 546, TOTAL SWAP PSS 0
+#   6.1 s, starting: Native Heap 166, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 437, TOTAL RSS 546, TOTAL SWAP PSS 0
+#   6.5 s, starting: Native Heap 165, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 436, TOTAL RSS 546, TOTAL SWAP PSS 0
+#   6.9 s, starting: Native Heap 163, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 434, TOTAL RSS 543, TOTAL SWAP PSS 0
+#   7.7 s, starting: Native Heap 163, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 434, TOTAL RSS 543, TOTAL SWAP PSS 0
+#   8.1 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#   8.5 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#   8.8 s, starting: Native Heap 136, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 406, TOTAL RSS 516, TOTAL SWAP PSS 0
+#   9.2 s, starting: Native Heap 136, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 406, TOTAL RSS 516, TOTAL SWAP PSS 0
+#   9.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  10.1 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  10.5 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  11.0 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  11.3 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  11.8 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  12.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  12.8 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  13.3 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  13.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  14.1 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  14.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  15.1 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  15.5 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  16.0 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  16.4 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  16.9 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  17.4 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  17.9 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  18.4 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  18.9 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  19.4 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  19.9 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  20.3 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  21.0 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 514, TOTAL SWAP PSS 0
+#  21.4 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  21.9 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  22.3 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  22.8 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  23.3 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  23.8 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  24.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  24.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  25.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  25.6 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  26.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  26.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  27.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  27.6 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  28.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  28.7 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  29.2 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  29.6 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+#  30.1 s, starting: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+# playing, 45 s: Native Heap 134, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 405, TOTAL RSS 515, TOTAL SWAP PSS 0
+# in the background, 6 s: Native Heap 118, GL mtrack 0, Graphics 0, TOTAL PSS 162, TOTAL RSS 277, TOTAL SWAP PSS 0; in front: com.gameengine.physicsshooter
+# back in front, 12 s: Native Heap 136, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 407, TOTAL RSS 517, TOTAL SWAP PSS 0; in front: com.gameengine.district
+# back in front, 24 s: Native Heap 136, EGL mtrack 19, GL mtrack 183, Graphics 217, TOTAL PSS 407, TOTAL RSS 517, TOTAL SWAP PSS 0
+# after: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1286, 1900] MHz; MemAvailable 946 MiB
+--------- beginning of main
+12-27 12:12:43.154 10614 10683 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, scene room_300.scene, resumes by itself
+12-27 12:12:43.242 10614 10683 I GameEngine: Opened Full Room 1.0, scene room_300.scene, its run started in 51 ms
+12-27 12:12:43.485 10614 10683 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:12:43.485 10614 10683 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 12:12:46.429 10614 10683 I GameEngine: First frame after 3300 ms, 1640x720
+12-27 12:12:46.429 10614 10683 I GameEngine: The system bars are hidden
+12-27 12:12:53.129 10614 10683 I GameEngine: 36.4 fps; ms a frame: update 0.0, ui 0.5, build 8.1, render 12.8, slowest frame 218; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 17.6 ms
+12-27 12:12:53.130 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:12:53.130 10614 10683 I GameEngine: memory, largest: 0.3 MiB Room/object_280_normal.png, 0.3 MiB Room/object_265_colour.png, 0.3 MiB Room/object_245_colour.png, 0.3 MiB Room/object_175_colour.png, 0.3 MiB Room/object_120_normal.png, 0.3 MiB Room/object_100_normal.png, 0.3 MiB Room/object_250_normal.png, 0.3 MiB Room/object_140_colour.png, 0.3 MiB Room/object_160_normal.png, 0.3 MiB Room/object_150_colour.png
+12-27 12:13:03.133 10614 10683 I GameEngine: 56.3 fps; ms a frame: update 0.0, ui 0.3, build 6.4, render 6.0, slowest frame 31; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 17.2 ms
+12-27 12:13:03.134 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:13:13.135 10614 10683 I GameEngine: 56.4 fps; ms a frame: update 0.0, ui 0.3, build 6.4, render 6.0, slowest frame 34; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 17.0 ms
+12-27 12:13:13.136 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:13:23.137 10614 10683 I GameEngine: 57.4 fps; ms a frame: update 0.0, ui 0.3, build 6.6, render 6.2, slowest frame 36; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 18.6 ms
+12-27 12:13:23.139 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:13:29.015 11281 11344 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m
+12-27 12:13:29.403 11281 11344 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 359 ms
+12-27 12:13:29.575 11281 11344 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:13:32.605 11281 11344 I GameEngine: First frame after 3661 ms, 1640x720
+12-27 12:13:32.605 11281 11344 I GameEngine: The system bars are hidden
+12-27 12:13:34.695 10614 10683 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:13:34.696 10614 10683 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 12:13:36.952 10614 10683 I GameEngine: 23.7 fps; ms a frame: update 0.0, ui 0.4, build 7.0, render 13.9, slowest frame 7785; 0 ticks in 13.8 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU time not known
+12-27 12:13:36.953 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:13:46.956 10614 10683 I GameEngine: 55.9 fps; ms a frame: update 0.0, ui 0.3, build 6.6, render 6.5, slowest frame 223; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 17.2 ms
+12-27 12:13:46.957 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB
+12-27 12:13:56.959 10614 10683 I GameEngine: 57.3 fps; ms a frame: update 0.0, ui 0.3, build 6.4, render 6.5, slowest frame 33; 0 ticks in 10.0 s; 0 agents; last frame: 310 renderables, 0 instances drawn, GPU 17.1 ms
+12-27 12:13:56.960 10614 10683 I GameEngine: memory: GPU 119.4 MiB: textures 90.0, meshes 9.6, targets 7.0, other 12.7; decoded assets 76.6 MiB

@@ -1708,6 +1708,45 @@ ENGINE_TEST(names_the_project_lacks_are_found)
 		ENGINE_CHECK_EQ(fine + written(check_script(fine, project).findings), std::string(fine));
 }
 
+// Of interactive objects (Milestone 14, slice 4): any name some file has, since which object a value is is not known.
+ENGINE_TEST(names_no_object_file_has_are_found)
+{
+	const auto list = [](std::vector<std::string> names) {
+		NameList made;
+		made.names = [names] { return names; };
+		made.has = [names](std::string_view name) { return std::find(names.begin(), names.end(), name) != names.end(); };
+		return made;
+	};
+	ProjectNames project;
+	project.object_keys = list({"desk_drawer"});
+	project.object_actions = list({"open", "sit"});
+	project.object_states = list({"drawer", "lock"});
+	project.object_values = list({"open", "closed", "locked"});
+	const std::string start = "local S = {}\nfunction S:tick(dt)\n\tlocal i, e, me = engine.interact, self.entity, engine.game.controlled()\n\t", end = "\nend\nreturn S\n";
+	const auto found = [&](const std::string& line, bool known = true) { return check_script(start + line + end, known ? project : ProjectNames{}).findings; };
+	const auto one = [&](const std::string& line, const std::string& message) {
+		const auto findings = found(line);
+		ENGINE_REQUIRE(findings.size() == 1);
+		ENGINE_CHECK_EQ(findings[0].code, std::string("unknown-name"));
+		ENGINE_CHECK_EQ(findings[0].message, message);
+		ENGINE_CHECK(found(line, false).empty()); // Without the project nothing is said of its names.
+	};
+	one("if me then i.use(me, e, 'opne') end", "the project has no object file with the action 'opne'; did you mean 'open'?");
+	one("if me then print(i.can(me, e, 'lie')) end", "the project has no object file with the action 'lie'");
+	one("print(i.find('desk_drawr'))", "the project has no interactive object with the key 'desk_drawr'; did you mean 'desk_drawer'?");
+	one("print(e:object_state('drawr'))", "the project has no object file with the state 'drawr'; did you mean 'drawer'?");
+	one("e:set_object_state('lock', 'lokced')", "the project has no object file with a state that can be 'lokced'; did you mean 'locked'?");
+	for (const char* fine : {"if me then i.use(me, e, 'sit') end", "print(i.find('desk_drawer'), i.target(), i.held(e, 'left'), i.current(e, 'hands'))", "e:set_object_state('lock', 'locked', true)",
+			 "local ok, why, text = i.can(e, e, 'open') if not ok then print(why:upper(), text) end", "local now = i.current(e) if now then print(now.object, now.action, now.step, now.posture, now.leaving) end",
+			 "print(e:object_state('dra' .. 'wer'))"})
+		ENGINE_CHECK_EQ(fine + written(found(fine)), std::string(fine));
+	// What the checker finds without the project: the shape of what comes back, and arguments.
+	ENGINE_CHECK_EQ(written(found("local now = i.current(e) if now then print(now.stpe) end")), std::string("4:49 undefined-field"));
+	ENGINE_CHECK_EQ(written(found("i.use(e, 'desk_drawer', 'open')")), std::string("4:11 param-type-mismatch"));
+	ENGINE_CHECK_EQ(written(found("i.suspend()")), std::string("4:4 missing-parameter"));
+	ENGINE_CHECK_EQ(written(check_script("local S = {}\nfunction S:on_intreact(action) print(self.entity, action) end\nreturn S\n").findings), std::string("2:12 near-callback"));
+}
+
 ENGINE_TEST(a_comment_silences_the_line_below_it)
 {
 	const auto found = [](const std::string& comment) { return written(check_script(comment + "\nprint(coutn, engine.gmae)\nprint(coutn)\n").findings); };

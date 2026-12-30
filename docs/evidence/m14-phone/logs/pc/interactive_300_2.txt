@@ -1,0 +1,146 @@
+# interactive_300_2: the rest of the PC took 7 % of the processor just before; 63.6 s in all; most main memory used 1294 MiB, most private memory 3330 MiB
+startup_ms 3084.44
+frames_drawn 25644
+loops 32134
+frame_ms_mean 2.33902
+frame_ms_p50 1.5447
+frame_ms_p95 4.3998
+frame_ms_p99 4.9775
+frame_ms_max 52.2196
+fps_mean 427.529
+fps_p99 200.904
+frames_over_100ms 0
+frames_over_100ms_at_s none
+slowest_frame_update_ms 0.0025
+slowest_frame_ui_and_snapshot_ms 49.2483
+slowest_frame_render_ms 1.3659
+update_ms_mean 0.0276522
+ui_and_snapshot_ms_mean 0.898911
+render_submit_ms_mean 0.719799
+cpu_frame_ms_mean 1.96458
+cpu_frame_ms_p99 3.243
+cpu_frame_ms_max 50.6167
+gpu_frame_ms_mean 1.46348
+ticks 3600
+slow_motion_updates 0
+slow_motion_dropped_s 0
+physics_step_ms_mean 0.0130627
+physics_step_ms_max 0.1948
+gameplay_tick_ms_mean 0.154831
+script_instances 1
+script_tick_ms_mean 0.03016
+script_tick_ms_max 0.5045
+script_frame_ms_mean 0.00422228
+script_frame_ms_p99 0.0391
+script_frame_ms_max 0.5045
+animation_tick_ms_mean 0.0380359
+animation_tick_ms_max 0.6931
+horde_step_ms_mean 0
+horde_step_ms_max 0
+interactions_ms_mean 0.118656
+interactions_ms_max 1.6643
+interaction_figures_ms_mean 0.0173856
+interaction_figures_ms_max 0.6633
+interaction_ticks_over_200us 1413
+interaction_ticks_over_1000us 2
+horde_navigation_ms_mean 0
+horde_navigation_ms_max 0
+particle_update_ms_mean 0.000242432
+particle_update_ms_max 0.0506
+particles_drawn_mean 0
+particles_drawn_peak 0
+skinned_objects_peak 1
+posed_objects_peak 1
+animators_peak 1
+command_stream_flushes_peak 0
+command_stream_flushes_total 0
+bodies 309
+objects 310
+primitives 311
+lights 1
+gpu_asset_meshes 301
+gpu_asset_textures 900
+material_instances 311
+ibl_builds 1
+counted_frames 25633
+counted_update_ms_mean 0.0345923
+counted_ui_and_snapshot_ms_mean 1.12647
+counted_render_submit_ms_mean 0.803516
+renderables_peak 311
+instance_sets 0
+instances 0
+instance_renderables_peak 0
+instances_drawn_mean 0
+instances_casting_mean 0
+instance_draws_mean 0
+instance_uploads 0
+object_triangles_mean 248092
+object_triangles_full_mean 248092
+instance_triangles_mean 0
+instance_triangles_full_mean 0
+instance_shadow_triangles_mean 0
+instance_shadow_triangles_full_mean 0
+level_switches 0
+session_frame_physics_ms_mean 0
+session_frame_snapshot_ms_mean 0.242211
+session_frame_animators_ms_mean 0.00713348
+session_frame_parts_ms_mean 0.233915
+session_frame_particles_ms_mean 0.190312
+session_frame_extract_ms_mean 0.0826731
+session_frame_cleanup_ms_mean 0.0378024
+session_frame_ms_mean 0.794047
+play_start_ms 13.2577
+play_first_frame_ms 16.3929
+play_counted_from_ms 41.8153
+loading_first_picture_ms 639.219
+loading_game_picture_ms 3084.41
+loading_pictures 75
+loading_longest_ms 65.5423
+loading_over_100ms 0
+loading_over_500ms 0
+loading_picture_ms 30.3091 30.234 30.2686 40.0247 30.3204 30.4646 30.1832 57.0006 35.8207 37.7872 31.2692 30.5267 31.4363 30.4845 30.5282 36.6489 30.6571 37.1728 31.5661 31.5783 30.4269 30.446 31.597 31.6205 31.2512 30.275 31.2304 37.9302 31.2221 37.513 30.7852 30.6018 31.5129 31.2084 31.6825 30.281 30.295 31.4281 31.3966 30.7785 36.6216 30.3361 30.5131 36.4418 31.5967 31.1474 31.007 30.2928 31.4567 30.559 30.6692 31.3503 31.4967 30.8736 31.581 31.5542 31.2278 30.2474 30.486 30.7752 32.0803 37.1175 30.9789 37.7944 65.5423 32.6881 31.0401 31.2901 31.3851 31.9234 31.1851 32.071 31.5062 31.3017 19.2927 1.7798 13.2198 3.8837 1.3131 3.6255 1.2502 3.7957 1.4203 1.5548
+window 1920x1080
+hidden 1
+vsync 0
+perf_ticks_asked 3600
+perf_run_ended_by ticks
+perf_run_s 59.9911
+phase playing
+gpu_texture_bytes 1509948240
+gpu_mesh_bytes 10926104
+gpu_target_bytes 33767424
+gpu_other_bytes 13817562
+decoded_asset_bytes 1142826872
+texture_formats ASTC no, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 no
+largest_asset 5592404 Room/object_280_normal.png
+largest_asset 5592404 Room/object_265_colour.png
+largest_asset 5592404 Room/object_245_colour.png
+largest_asset 5592404 Room/object_175_colour.png
+largest_asset 5592404 Room/object_120_normal.png
+largest_asset 5592404 Room/object_100_normal.png
+largest_asset 5592404 Room/object_250_normal.png
+largest_asset 5592404 Room/object_140_colour.png
+largest_asset 5592404 Room/object_160_normal.png
+largest_asset 5592404 Room/object_150_colour.png
+script_costs_scene interactive_300.scene
+script_costs_ticks 3600
+script_costs_all_ms_a_tick 0.028613
+script_costs_callbacks_ms_a_tick 0.0239402
+script_costs_applying_ms_a_tick 0.000775528
+script_costs_loading_ms_a_tick 0
+script_costs_rest_ms_a_tick 0.00389728
+script_costs_rest_percent 13.6207
+script_costs_outside_loading_ms 0.1252
+script_costs_outside_on_stop_ms 0
+script_costs_heaviest_tick 3107
+script_costs_heaviest_tick_budget_used 7132
+script_costs_tick_budget 20000000
+script_costs_longest_tick 2056
+script_costs_longest_tick_ms 0.503
+script_costs_memory_bytes 310758
+script_costs_memory_limit_bytes 268435456
+script_cost callback=tick percent=83.4233 own_ms=85.9316 total_ms=85.9384 longest_ms=0.4989 longest_tick=2056 calls=3600 failures=0 skipped=0 instructions=260722 library_work=542 allocated=1459006 freed=1326688 about=0 script=/Game/Scripts/RoomUser
+script_cost callback=start percent=0.245615 own_ms=0.253 total_ms=0.253 longest_ms=0.253 longest_tick=1 calls=1 failures=0 skipped=0 instructions=4874 library_work=0 allocated=43912 freed=192 about=0 script=/Game/Scripts/RoomUser
+script_instance_cost entity=12 own_ms=86.1846 total_ms=86.1914 longest_ms=0.4989 longest_tick=2056 calls=3601 failures=0 skipped=0 instructions=265596 library_work=542 allocated=1502918 freed=1326880 about=0 script=/Game/Scripts/RoomUser
+script_costs_left_out 0
+script_costs_instances_left_out 0

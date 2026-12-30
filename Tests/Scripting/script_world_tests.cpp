@@ -113,6 +113,32 @@ return S
 	ENGINE_CHECK(w.errors().empty());
 }
 
+// Milestone 14: a key names one entity that a save or another object asks for. What a script spawns has none.
+ENGINE_TEST(a_spawned_copy_of_an_interactive_object_has_no_key)
+{
+	World w;
+	w.script("Spawner", R"lua(local S = {}
+function S:tick()
+	if engine.ticks() == 1 then self.copy = engine.spawn(engine.find("Cup"), Vec3(1, 2, 3)) end
+end
+return S
+)lua");
+	Components cup;
+	cup.interact = InteractComponent{{5, "cup.object"}, "cup", {{"fill", "full"}}, {}};
+	const auto original = w.add("Cup", {}, cup);
+	const auto spawner = w.add("Spawner", {}, World::scripted("Spawner"));
+	w.begin();
+	w.tick();
+	const auto copy = w.scripts->runtime().field(spawner, "copy");
+	ENGINE_REQUIRE(copy.has_value());
+	const auto spawned = w.scene.inspect(std::get<EntityRef>(*copy).id);
+	ENGINE_REQUIRE(spawned && spawned->components.interact);
+	ENGINE_CHECK(spawned->components.interact->key.empty());
+	ENGINE_CHECK(spawned->components.interact->states == cup.interact->states);
+	ENGINE_CHECK(w.scene.find_by_key("cup") == original);
+	ENGINE_CHECK(w.errors().empty());
+}
+
 ENGINE_TEST(spawned_copies_run_their_scripts_and_destroyed_ones_stop)
 {
 	World w;
@@ -1287,4 +1313,92 @@ ENGINE_TEST(recording_gives_the_same_game_and_the_same_numbers_every_run)
 	const auto spark = std::find_if(on.costs.scripts.begin(), on.costs.scripts.end(), [](const auto& s) { return s.script == "/Game/Scripts/Spark"; });
 	ENGINE_REQUIRE(spark != on.costs.scripts.end());
 	ENGINE_CHECK(spark->removed_instances > 10);
+}
+
+// Milestone 14: one call finds the entity the person plays, in either kind of game.
+ENGINE_TEST(controlled_is_the_player_else_what_the_third_person_camera_follows_else_nil)
+{
+	const char* script = R"lua(
+local Who = {}
+function Who:tick()
+	local c = engine.game.controlled()
+	self.who = c and c.name or "nobody"
+	if self.kill and c then c:destroy() self.after = engine.game.controlled() and "somebody" or "nobody" end
+end
+return Who
+)lua";
+	const auto capsule_on = [](const char* behavior) {
+		Components c;
+		c.body = body(BodyKind::Kinematic);
+		ColliderComponent capsule;
+		capsule.shape = ColliderShape::Capsule;
+		capsule.radius = 0.3;
+		capsule.half_height = 0.6;
+		capsule.center = {0, 0.9, 0};
+		c.colliders = {capsule};
+		c.behaviors = {{behavior, {}}};
+		return c;
+	};
+	const auto play = [&](bool player, bool camera, const char* wanted) {
+		World w;
+		w.script("Who", script);
+		w.floor();
+		const auto asks = w.add("Asks", at(9, 0, 9), World::scripted("Who"));
+		w.add("Hero", at(0, 0, 0), capsule_on("character_mover"));
+		if (player) w.add("Shooter", at(3, 0, 0), capsule_on("player"));
+		if (camera) {
+			Components view;
+			view.camera = CameraComponent{};
+			view.behaviors = {{"third_person_camera", {}}};
+			w.add("View", at(0, 2, 5), view);
+		}
+		w.begin();
+		w.tick();
+		ENGINE_CHECK_EQ(w.text(asks, "who"), std::string(wanted));
+		ENGINE_CHECK(w.errors().empty());
+	};
+	play(true, true, "Shooter");
+	play(false, true, "Hero");
+	play(false, false, "nobody");
+	// Without a game at all, and once a script has destroyed it.
+	World none;
+	none.script("Who", script);
+	const auto asks = none.add("Asks", {}, World::scripted("Who"));
+	none.begin();
+	none.tick();
+	ENGINE_CHECK_EQ(none.text(asks, "who"), std::string("nobody"));
+	ENGINE_CHECK(none.errors().empty());
+	World gone;
+	gone.script("Who", std::string(script).replace(std::string(script).find("self.kill"), 9, "true"));
+	const auto kills = gone.add("Kills", at(9, 0, 9), World::scripted("Who"));
+	gone.floor();
+	gone.add("Shooter", at(3, 0, 0), capsule_on("player"));
+	gone.begin();
+	gone.tick();
+	ENGINE_CHECK_EQ(gone.text(kills, "after"), std::string("nobody"));
+	gone.tick();
+	ENGINE_CHECK_EQ(gone.text(kills, "who"), std::string("nobody"));
+	ENGINE_CHECK(gone.errors().empty());
+}
+
+// A script destroys what has children, and something else in the same tick: all of it goes, each once, and nothing else does.
+ENGINE_TEST(what_is_destroyed_goes_with_all_that_is_under_it)
+{
+	World w;
+	w.script("Reaper", "local S = {}\nfunction S:start()\n"
+					   "\tengine.find('Leg'):destroy() engine.find('Table'):destroy() engine.find('Crate'):destroy()\n" // A child first, by itself.
+					   "\tengine.spawn(engine.find('Lamp'), Vec3(1, 2, 3)):destroy()\n"
+					   "\tself.left = tostring(engine.find('Foot')) .. tostring(engine.find('Top'))\n"
+					   "end\nreturn S\n");
+	const auto reaper = w.add("Reaper", {}, World::scripted("Reaper"));
+	const auto table = w.add("Table", {}), leg = w.add("Leg", {}, {}, table), foot = w.add("Foot", {}, {}, leg), top = w.add("Top", {}, {}, table);
+	const auto crate = w.add("Crate", {}), lamp = w.add("Lamp", {}), bulb = w.add("Bulb", {}, {}, lamp);
+	w.begin();
+	w.tick();
+	ENGINE_CHECK(w.errors().empty());
+	for (const auto& issue : w.scripts->take_issues()) engine::test::report_failure(__FILE__, __LINE__, issue);
+	ENGINE_CHECK_EQ(w.text(reaper, "left"), std::string("nilnil"));
+	for (const auto id : {table, leg, foot, top, crate}) ENGINE_CHECK(!w.scene.contains(id));
+	for (const auto id : {reaper, lamp, bulb}) ENGINE_CHECK(w.scene.contains(id));
+	ENGINE_CHECK_EQ(w.scene.ids().size(), std::size_t(3)); // And no copy of the lamp.
 }

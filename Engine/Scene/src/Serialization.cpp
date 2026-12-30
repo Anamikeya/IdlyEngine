@@ -532,7 +532,7 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                           e.components.animator.has_value() + (e.components.animator && !e.components.animator->graph.empty()) +
                           e.components.attach.has_value() +
                           (e.components.ragdoll ? 1 + e.components.ragdoll->bones.size() : 0) + e.components.script.has_value() +
-                          e.components.instances.has_value() +
+                          e.components.instances.has_value() + e.components.interact.has_value() +
                           (e.components.mesh ? e.components.mesh->material_slots.size() : 0);
         out << "COMPONENTS " << components << '\n';
         for (const auto &e : s.entities) {
@@ -646,6 +646,17 @@ Result<void> write_scene(std::ostream &destination, const SceneSnapshot &s) {
                     out << '\n';
                 });
             }
+            if (const auto &i = e.components.interact) {
+                out << "INTERACT " << e.id << ' ';
+                write_ref(out, i->object);
+                out << ' ' << Quoted{i->key} << ' ' << i->states.size();
+                for (const auto &state : i->states)
+                    out << ' ' << state.state << ' ' << state.value;
+                out << ' ' << i->links.size();
+                for (const auto &link : i->links)
+                    out << ' ' << link.state << ' ' << Quoted{link.key} << ' ' << link.other;
+                out << '\n';
+            }
         }
         if (!out.finish())
             return fail(ErrorCode::InvalidArgument,
@@ -692,9 +703,9 @@ Result<SceneSnapshot> read_records(Reader &reader) {
             // ENVIRONMENT and up to max_material_slots MATSLOT and max_behaviors_per_entity BEHAVIOR records;
             // version 7 adds one EMITTER, ANIMATOR, ATTACH and RAGDOLL, and up to max_ragdoll_bones RAGBONE records;
             // version 8 adds one SCRIPT, and later one ANIMGRAPH (Milestone 11, the version kept: a file without one is
-            // unchanged, and an older reader refuses one with it by the record's name) and one INSTANCES (Milestone 12, the
-            // same way; its I lines are part of it and not counted).
-            const std::size_t per_entity = version >= 8   ? 12 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
+            // unchanged, and an older reader refuses one with it by the record's name) one INSTANCES (Milestone 12, the
+            // same way; its I lines are part of it and not counted) and one INTERACT (Milestone 14, the same way).
+            const std::size_t per_entity = version >= 8   ? 13 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 7 ? 9 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity + max_ragdoll_bones
                                            : version >= 6 ? 5 + max_colliders_per_entity + max_material_slots + max_behaviors_per_entity
                                            : version >= 4 ? 4 + max_colliders_per_entity
@@ -715,7 +726,7 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                 const bool physics = kind == "BODY" || kind == "COLLIDER";
                 const bool v6_only = kind == "MATSLOT" || kind == "ENVIRONMENT" || kind == "BEHAVIOR";
                 const bool v7_only = kind == "EMITTER" || kind == "ANIMATOR" || kind == "ATTACH" || kind == "RAGDOLL" || kind == "RAGBONE";
-                const bool v8_only = kind == "SCRIPT" || kind == "ANIMGRAPH" || kind == "INSTANCES";
+                const bool v8_only = kind == "SCRIPT" || kind == "ANIMGRAPH" || kind == "INSTANCES" || kind == "INTERACT";
                 if (kind == "I" && version >= 8)
                     return fail(ErrorCode::ParseError, "I line outside an INSTANCES record, or more of them than it counts");
                 if ((kind != "MESH" && kind != "CAMERA" && kind != "LIGHT" && !physics && !v6_only && !v7_only && !v8_only) ||
@@ -919,6 +930,24 @@ Result<SceneSnapshot> read_records(Reader &reader) {
                     set.placements = InstanceList(read);
                     c.instances = std::move(set);
                     parsed = true;
+                } else if (kind == "INTERACT") {
+                    InteractComponent interact;
+                    std::size_t states = 0, links = 0;
+                    duplicate = c.interact.has_value();
+                    parsed = reader.asset_ref(interact.object) && reader.name(interact.key, max_interact_key_bytes) && reader.number(states) &&
+                             states <= max_interact_states;
+                    for (std::size_t v = 0; parsed && v < states; ++v) {
+                        auto &state = interact.states.emplace_back();
+                        parsed = reader.token(state.state, max_interact_key_bytes) && reader.token(state.value, max_interact_key_bytes);
+                    }
+                    parsed = parsed && reader.number(links) && links <= max_interact_links;
+                    for (std::size_t v = 0; parsed && v < links; ++v) {
+                        auto &link = interact.links.emplace_back();
+                        parsed = reader.token(link.state, max_interact_key_bytes) && reader.name(link.key, max_interact_key_bytes) &&
+                                 reader.token(link.other, max_interact_key_bytes);
+                    }
+                    if (!duplicate)
+                        c.interact = std::move(interact);
                 } else {
                     LightComponent l;
                     int shadows = 0;

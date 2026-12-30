@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <engine/core/Result.hpp>
 #include <engine/ecs/World.hpp>
+#include <functional>
 #include <iosfwd>
 #include <map>
 #include <memory>
@@ -330,6 +331,29 @@ struct InstancesComponent {
     InstanceList placements;
     bool operator==(const InstancesComponent &) const = default;
 };
+// ---- Interactive objects (Milestone 14, slice 2a) ----
+inline constexpr std::size_t max_interact_states = 16, max_interact_links = 16, max_interact_key_bytes = 64;
+struct ObjectStateValue {
+    std::string state, value;
+    bool operator==(const ObjectStateValue &) const = default;
+};
+// The entity's `state` follows the state `other` of the entity whose key is `key`. That entity need not be there.
+struct ObjectLink {
+    std::string state, key, other;
+    bool operator==(const ObjectLink &) const = default;
+};
+// What an object file (engine/assets/object_file.h) says of its kind holds for this entity.
+struct InteractComponent {
+    AssetRef object;
+    std::string key;                      // Its name in saves and tests: unique in the scene, or empty.
+    std::vector<ObjectStateValue> states; // Where it does not start as the file says; each state once.
+    std::vector<ObjectLink> links;        // Each own state once, and never in a ring.
+    bool operator==(const InteractComponent &) const = default;
+};
+// What names a key, a state or a value: 1 to 64 letters, digits or '_', not starting with a digit.
+bool valid_interact_name(std::string_view name) noexcept;
+// The key a copy of `key` gets: "chair" gives "chair_2", then "chair_3"; "chair_7" gives "chair_8". The first not taken.
+std::string next_free_key(std::string_view key, const std::function<bool(const std::string &)> &taken);
 struct Components {
     std::optional<MeshComponent> mesh;
     std::optional<CameraComponent> camera;
@@ -344,6 +368,7 @@ struct Components {
     std::optional<RagdollComponent> ragdoll;
     std::optional<ScriptComponent> script;
     std::optional<InstancesComponent> instances;
+    std::optional<InteractComponent> interact;
     bool operator==(const Components &) const = default;
 };
 struct EntityRecord {
@@ -411,6 +436,7 @@ class Scene final {
     std::uint64_t revision_ = 0;
     std::uint64_t identity_ = 0; // No two scenes share it.
     std::size_t instances_ = 0;  // Placements in all instance sets, at most max_instances_per_scene.
+    std::map<std::string, EntityId, std::less<>> keys_; // Of the interactive objects that have one.
     mutable std::vector<std::weak_ptr<TransformWatch>> watches_;
     friend class commands::CommandBus;
     friend class TransformWatch;
@@ -437,6 +463,10 @@ class Scene final {
     bool write(const EntityRecord &);
     // The scene's placements with `now` (null: removed) in place of what the entity is, added to `count`.
     void count_instances(EntityId, const EntityRecord *now, std::size_t &count) const;
+    // Refuses a key two entities would have, and links that would make a ring, with `changes` made. It looks at what
+    // changes and at what that is linked with.
+    Result<void> check_interacts(std::span<const Change> changes) const;
+    void forget_key(EntityId, flecs::entity);
     // Whether the entity is there and is exactly this, without copying it.
     bool holds(const EntityRecord &) const;
     // The world transforms of what moves, and of everything under it, with `moved` as their new local transforms.
@@ -482,6 +512,8 @@ class Scene final {
     std::vector<EntityId> ids() const;
     // The first entity by ID with this name; 0 when there is none. Looks at every name.
     EntityId find_by_name(std::string_view name) const;
+    // The entity whose interactive object has this key; 0 when there is none. Looked up, not searched for.
+    EntityId find_by_key(std::string_view key) const;
     std::optional<EntityView> view(EntityId) const;
     // Calls `read(const EntityView &)` for every entity, ascending by ID. When it returns a bool, false ends the pass.
     // It must not change the scene.

@@ -470,7 +470,7 @@ class Scene:
 
     def text(self):
         order = {"MESH": 0, "INSTANCES": 1, "CAMERA": 2, "LIGHT": 3, "BODY": 4, "COLLIDER": 5, "ENVIRONMENT": 6, "BEHAVIOR": 7,
-                 "ANIMATOR": 8, "SCRIPT": 9}
+                 "ANIMATOR": 8, "ANIMGRAPH": 9, "SCRIPT": 10, "INTERACT": 11}
         records = sorted(self.components, key=lambda r: (int(r.split()[1]), order[r.split()[0]]))
         lines = [f"ENGINE_SCENE 8 {self.next} {len(self.entities)}"] + self.entities + [f"COMPONENTS {len(records)}"] + records
         return "\n".join(lines) + "\n"

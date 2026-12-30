@@ -548,6 +548,39 @@ ENGINE_TEST(material_and_scene_edits_share_one_order) {
 	ENGINE_CHECK_EQ(s.material(material.value())->metallic, 0.5);
 	ENGINE_CHECK_EQ(std::string(s.scene().inspect(id)->name), std::string("B"));
 }
+// Object files take their place among the others' steps (Milestone 14, slice 5a).
+ENGINE_TEST(object_file_and_scene_edits_share_one_order) {
+	const auto folder = fresh_folder("history-objects");
+	EditorSession s;
+	ENGINE_REQUIRE(s.open_project(folder));
+	const std::string text = "ENGINE_OBJECT 1\nname \"Stool\" # to sit on\npoint seat at 0 0 0.2 yaw 0\n";
+	const auto object = s.create_object("stool.object", text);
+	ENGINE_REQUIRE(object);
+	const auto id = make(s, "A");
+	ENGINE_REQUIRE(s.assign_object(id, object.value()));
+	auto lower = text;
+	lower.replace(lower.find("0.2"), 3, "0.3");
+	ENGINE_REQUIRE(s.save_object(object.value(), lower));
+	ENGINE_REQUIRE(s.execute(commands::RenameEntity{id, "B"}));
+	const auto names = s.history_names();
+	ENGINE_REQUIRE(names.size() == 4);
+	ENGINE_CHECK_EQ(names[1], std::string("Assign Object File"));
+	const auto seat = [&] { return s.object_data(id)->point("seat")->at[2]; };
+	ENGINE_CHECK_NEAR(seat(), 0.3, 1e-12);
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK_NEAR(seat(), 0.3, 1e-12);
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK_NEAR(seat(), 0.2, 1e-12);
+	ENGINE_CHECK(s.scene().inspect(id)->components.interact.has_value());
+	ENGINE_REQUIRE(s.undo());
+	ENGINE_CHECK(!s.scene().inspect(id)->components.interact);
+	ENGINE_REQUIRE(s.jump_history(4));
+	ENGINE_CHECK_NEAR(seat(), 0.3, 1e-12);
+	ENGINE_CHECK_EQ(std::string(s.scene().inspect(id)->name), std::string("B"));
+	// Another project has none of these files.
+	ENGINE_REQUIRE(s.open_project(fresh_folder("history-objects-2")));
+	ENGINE_CHECK_EQ(s.history_names().size(), std::size_t{3});
+}
 ENGINE_TEST(a_material_edit_after_a_scene_undo_ends_redo) {
 	const auto folder = fresh_folder("history-redo");
 	EditorSession s;

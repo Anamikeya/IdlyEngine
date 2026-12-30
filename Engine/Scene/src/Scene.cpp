@@ -144,14 +144,9 @@ Result<void> validate_components(const Components &c) {
             return fail(ErrorCode::InvalidArgument, "An asset reference needs both an ID and a short path, or neither");
         if (s->properties.size() > max_script_properties)
             return fail(ErrorCode::InvalidArgument, "A script component holds at most 64 property values");
-        const auto lua_name = [](const std::string &text) {
-            const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'; };
-            return !text.empty() && text.size() <= 64 && letter(text[0]) &&
-                   std::all_of(text.begin(), text.end(), [&](char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
-        };
         for (std::size_t i = 0; i < s->properties.size(); ++i) {
             const auto &p = s->properties[i];
-            if (!lua_name(p.name))
+            if (!valid_interact_name(p.name)) // A Lua name is made the same way.
                 return fail(ErrorCode::InvalidArgument, "A script property is named by 1 to 64 letters, digits or '_', not starting with a digit");
             for (std::size_t k = 0; k < i; ++k)
                 if (s->properties[k].name == p.name)
@@ -223,6 +218,31 @@ Result<void> validate_components(const Components &c) {
             if (const auto mirrored = s->placements.first_mirrored())
                 return fail(ErrorCode::InvalidArgument, "Instance " + std::to_string(*mirrored) + ": a set that collides as its mesh needs scales above 0");
     }
+    if (const auto &i = c.interact) {
+        constexpr const char *name = " is 1 to 64 letters, digits or '_', not starting with a digit";
+        if (!valid_ref(i->object))
+            return fail(ErrorCode::InvalidArgument, "An asset reference needs both an ID and a short path, or neither");
+        if (!i->key.empty() && !valid_interact_name(i->key))
+            return fail(ErrorCode::InvalidArgument, "Key '" + i->key + "': a key" + name + ", or empty");
+        if (i->states.size() > max_interact_states || i->links.size() > max_interact_links)
+            return fail(ErrorCode::InvalidArgument, "An interactive object has at most 16 states of its own and 16 links");
+        for (std::size_t k = 0; k < i->states.size(); ++k) {
+            const auto &s = i->states[k];
+            if (!valid_interact_name(s.state) || !valid_interact_name(s.value))
+                return fail(ErrorCode::InvalidArgument, "State '" + s.state + "' '" + s.value + "': a state and its value" + name);
+            for (std::size_t j = 0; j < k; ++j)
+                if (i->states[j].state == s.state)
+                    return fail(ErrorCode::InvalidArgument, "State '" + s.state + "' appears twice");
+        }
+        for (std::size_t k = 0; k < i->links.size(); ++k) {
+            const auto &l = i->links[k];
+            if (!valid_interact_name(l.state) || !valid_interact_name(l.key) || !valid_interact_name(l.other))
+                return fail(ErrorCode::InvalidArgument, "Link of '" + l.state + "' to '" + l.key + "' '" + l.other + "': a state or key" + name);
+            for (std::size_t j = 0; j < k; ++j)
+                if (i->links[j].state == l.state)
+                    return fail(ErrorCode::InvalidArgument, "State '" + l.state + "' follows two others");
+        }
+    }
     return {};
 }
 // True when it changed the entity.
@@ -270,12 +290,113 @@ Result<void> check_instance_count(std::size_t count) {
                                                     std::to_string(count));
     return {};
 }
+Error same_key(const std::string &key, EntityId first, EntityId second) {
+    return fail(ErrorCode::InvalidArgument, "Key '" + key + "' is that of entity " + std::to_string(first) + " and of entity " + std::to_string(second) +
+                                                ": a key is unique in its scene");
+}
+// The first ring (by entity, then by the link's place) that is met from these entities up, whatever leads into it.
+// `interact_of` gives an entity's component or null, `by_key` the entity with a key or 0.
+template <class InteractOf, class ByKey> Result<void> check_rings(std::span<const EntityId> from, const InteractOf &interact_of, const ByKey &by_key) {
+    using Node = std::pair<EntityId, std::size_t>; // An entity and the place of one of its links.
+    const auto next = [&](const Node &node) -> std::optional<Node> {
+        const auto &link = interact_of(node.first)->links[node.second];
+        const EntityId other = by_key(link.key);
+        const auto *there = other ? interact_of(other) : nullptr;
+        if (!there)
+            return std::nullopt;
+        for (std::size_t i = 0; i < there->links.size(); ++i)
+            if (there->links[i].state == link.other)
+                return Node{other, i};
+        return std::nullopt;
+    };
+    std::map<Node, std::size_t> walked; // By which walk.
+    std::optional<Node> lowest;
+    std::size_t walk = 0;
+    for (const EntityId id : from) {
+        const auto *interact = interact_of(id);
+        for (std::size_t i = 0; interact && i < interact->links.size(); ++i) {
+            ++walk;
+            for (std::optional<Node> at = Node{id, i}; at; at = next(*at)) {
+                const auto [known, added] = walked.try_emplace(*at, walk);
+                if (added)
+                    continue;
+                if (known->second == walk) { // Met itself: once around for its lowest.
+                    const Node start = *at;
+                    do {
+                        lowest = lowest ? std::min(*lowest, *at) : *at;
+                        at = next(*at);
+                    } while (*at != start);
+                }
+                break;
+            }
+        }
+    }
+    if (!lowest)
+        return {};
+    std::string ring;
+    std::size_t told = 0;
+    for (Node at = *lowest; told == 0 || at != *lowest; at = *next(at)) {
+        const auto &link = interact_of(at.first)->links[at.second];
+        if (++told > 4) {
+            ring += ", and so on";
+            break;
+        }
+        ring += std::string(told == 1 ? "" : ", ") + '\'' + link.state + "' of '" + interact_of(at.first)->key + "' follows '" + link.other + "' of '" + link.key + '\'';
+    }
+    return fail(ErrorCode::Cycle, "States follow each other in a ring: " + ring);
+}
+// The two rules above for a whole scene, in its order.
+Result<void> check_interacts(const SceneSnapshot &s) {
+    std::map<std::string_view, EntityId> keys;
+    std::vector<EntityId> linked;
+    for (const auto &e : s.entities)
+        if (const auto &i = e.components.interact) {
+            if (!i->key.empty())
+                if (const auto [there, added] = keys.emplace(i->key, e.id); !added)
+                    return same_key(i->key, there->second, e.id);
+            if (!i->links.empty())
+                linked.push_back(e.id);
+        }
+    return check_rings(linked,
+                       [&](EntityId id) -> const InteractComponent * {
+                           const auto &c = std::ranges::lower_bound(s.entities, id, {}, &EntityRecord::id)->components.interact;
+                           return c ? &*c : nullptr;
+                       },
+                       [&](const std::string &key) {
+                           const auto found = keys.find(key);
+                           return found == keys.end() ? EntityId{0} : found->second;
+                       });
+}
 // The revision of an instance set's numbering (Scene::instance_revision), beside the set.
 struct InstanceRevision {
     std::uint64_t value = 0;
     bool operator==(const InstanceRevision &) const = default;
 };
 } // namespace
+bool valid_interact_name(std::string_view name) noexcept {
+    const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'; };
+    return !name.empty() && name.size() <= max_interact_key_bytes && letter(name[0]) &&
+           std::all_of(name.begin(), name.end(), [&](char ch) { return letter(ch) || (ch >= '0' && ch <= '9'); });
+}
+std::string next_free_key(std::string_view key, const std::function<bool(const std::string &)> &taken) {
+    // "chair_7" counts on from 7; "chair_007" and "room_12345678" are names, not counts.
+    std::uint64_t number = 1;
+    if (const auto line = key.rfind('_'); line != std::string_view::npos && line > 0) {
+        const auto digits = key.substr(line + 1);
+        if (!digits.empty() && digits.size() <= 7 && digits[0] != '0' && std::all_of(digits.begin(), digits.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) {
+            number = 0;
+            for (const char ch : digits)
+                number = number * 10 + std::uint64_t(ch - '0');
+            key = key.substr(0, line);
+        }
+    }
+    for (;;) {
+        const std::string end = '_' + std::to_string(++number);
+        std::string next = std::string(key.substr(0, max_interact_key_bytes - end.size())) + end;
+        if (!taken(next))
+            return next;
+    }
+}
 Result<void> detail::check_transform(const Transform &t) {
     const double values[] = {t.position.x, t.position.y, t.position.z, t.rotation.x,
                              t.rotation.y, t.rotation.z, t.rotation.w, t.scale.x,
@@ -355,6 +476,8 @@ Result<std::vector<WorldTransform>> matrices(const SceneSnapshot &s) {
     }
     if (auto fits = check_instance_count(instances); !fits)
         return fits.error();
+    if (auto fits = check_interacts(s); !fits)
+        return fits.error();
     constexpr std::size_t root = static_cast<std::size_t>(-1);
     std::vector<std::size_t> parents(s.entities.size(), root); // Places in the scene, not IDs.
     for (std::size_t i = 0; i < s.entities.size(); ++i) {
@@ -429,6 +552,7 @@ Scene::Scene() : structure_revision_(new_structure_revision()), revision_(new_st
     w.component<ScriptComponent>();
     w.component<InstancesComponent>();
     w.component<InstanceRevision>();
+    w.component<InteractComponent>();
 }
 const std::string &EntityView::name() const { return entity_.get<Name>().value; }
 EntityId EntityView::parent() const { return entity_.get<Parent>().value; }
@@ -463,6 +587,11 @@ EntityId Scene::find_by_name(std::string_view name) const {
     });
     return found;
 }
+EntityId Scene::find_by_key(std::string_view key) const {
+    require_owner();
+    const auto found = keys_.find(key);
+    return found == keys_.end() ? 0 : found->second;
+}
 std::optional<EntityView> Scene::view(EntityId id) const {
     require_owner();
     const auto it = entities_.find(id);
@@ -481,7 +610,7 @@ std::optional<EntityRecord> Scene::inspect(EntityId id) const {
                         {read<MeshComponent>(e), read<CameraComponent>(e), read<LightComponent>(e),
                          read<RigidBodyComponent>(e), read_colliders(e), read<EnvironmentComponent>(e), read_behaviors(e),
                          read<ParticleEmitterComponent>(e), read<AnimatorComponent>(e), read<AttachToBoneComponent>(e),
-                         read<RagdollComponent>(e), read<ScriptComponent>(e), read<InstancesComponent>(e)}};
+                         read<RagdollComponent>(e), read<ScriptComponent>(e), read<InstancesComponent>(e), read<InteractComponent>(e)}};
 }
 SceneSnapshot Scene::snapshot() const {
     if (!on_owner_thread())
@@ -533,6 +662,58 @@ void Scene::count_instances(EntityId id, const EntityRecord *now, std::size_t &c
     if (const auto it = entities_.find(id); it != entities_.end())
         if (const auto *was = world_.native().entity(it->second).try_get<InstancesComponent>())
             count -= was->placements.size();
+}
+Result<void> Scene::check_interacts(std::span<const Change> changes) const {
+    const auto &w = world_.native();
+    const auto change_of = [&](EntityId id) -> const Change * {
+        const auto at = std::ranges::lower_bound(changes, id, {}, &Change::id);
+        return at != changes.end() && at->id == id ? &*at : nullptr;
+    };
+    std::map<std::string_view, std::vector<EntityId>> holders; // Of the changed entities' keys, ascending.
+    std::vector<EntityId> linked;
+    for (const auto &[id, now] : changes) {
+        if (!now || !now->components.interact)
+            continue;
+        const auto &i = *now->components.interact;
+        if (!i.key.empty())
+            holders[i.key].push_back(id);
+        if (!i.links.empty())
+            linked.push_back(id);
+    }
+    if (holders.empty() && linked.empty())
+        return {};
+    // Of a key two would have, the second by ID is what the whole scene's check stops at.
+    EntityId refused = 0, first = 0;
+    std::string_view key;
+    for (auto &[name, ids] : holders) {
+        if (const auto known = keys_.find(name); known != keys_.end() && !change_of(known->second))
+            ids.insert(std::ranges::lower_bound(ids, known->second), known->second);
+        if (ids.size() > 1 && (!refused || ids[1] < refused)) {
+            refused = ids[1];
+            first = ids[0];
+            key = name;
+        }
+    }
+    if (refused)
+        return same_key(std::string(key), first, refused);
+    // A new ring goes through a link that changed or an entity whose key did, and that one has a link too.
+    return check_rings(linked,
+                       [&](EntityId id) -> const InteractComponent * {
+                           if (const auto *change = change_of(id))
+                               return change->now && change->now->components.interact ? &*change->now->components.interact : nullptr;
+                           return w.entity(entities_.at(id)).try_get<InteractComponent>();
+                       },
+                       [&](const std::string &name) -> EntityId {
+                           if (const auto changed = holders.find(name); changed != holders.end())
+                               return changed->second.front();
+                           const auto known = keys_.find(name);
+                           return known != keys_.end() && !change_of(known->second) ? known->second : 0;
+                       });
+}
+void Scene::forget_key(EntityId id, flecs::entity e) {
+    if (const auto *was = e.try_get<InteractComponent>())
+        if (const auto known = keys_.find(was->key); known != keys_.end() && known->second == id)
+            keys_.erase(known); // Unless another entity has taken it in this commit.
 }
 std::shared_ptr<TransformWatch> Scene::watch(TransformWatch::What what) const {
     require_owner();
@@ -639,7 +820,8 @@ bool Scene::holds(const EntityRecord &record) const {
     return view.name() == record.name && view.parent() == record.parent && view.transform() == record.transform && same(c.mesh) &&
            same(c.camera) && same(c.light) && same(c.body) && std::ranges::equal(view.colliders(), c.colliders) && same(c.environment) &&
            std::ranges::equal(view.behaviors(), c.behaviors) && same(c.emitter) && same(c.animator) && same(c.attach) &&
-           same(c.ragdoll) && same(c.script) && same(c.instances);
+           same(c.ragdoll) && same(c.script) && same(c.instances) &&
+           same(c.interact);
 }
 bool Scene::write(const EntityRecord &record) {
     auto &w = world_.native();
@@ -676,10 +858,14 @@ bool Scene::write(const EntityRecord &record) {
         const auto &before = was->placements, &now = c.instances->placements;
         numbered = before.empty() || (now.numbering() == before.numbering() && now.size() >= before.size()) || now == before;
     }
+    forget_key(record.id, e);
+    if (c.interact && !c.interact->key.empty())
+        keys_.insert_or_assign(c.interact->key, record.id);
     // Each one, whatever the others did.
     const bool changes[] = {mirror(e, c.mesh), mirror(e, c.camera), mirror(e, c.light), mirror(e, c.body),
                             mirror(e, c.colliders), mirror(e, c.environment), mirror(e, c.behaviors), mirror(e, c.emitter),
-                            mirror(e, c.animator), mirror(e, c.attach), mirror(e, c.ragdoll), mirror(e, c.script), mirror(e, c.instances)};
+                            mirror(e, c.animator), mirror(e, c.attach), mirror(e, c.ragdoll), mirror(e, c.script), mirror(e, c.instances),
+                            mirror(e, c.interact)};
     if (!numbered)
         mirror(e, c.instances ? std::optional(InstanceRevision{new_structure_revision()}) : std::nullopt);
     return structural || std::find(std::begin(changes), std::end(changes), true) != std::end(changes);
@@ -736,14 +922,16 @@ Result<void> Scene::commit_in_place(const std::map<EntityId, EntityRecord> &chan
     }
     if (auto fits = check_instance_count(instances); !fits)
         return fits.error();
+    std::vector<Change> changes;
+    changes.reserve(changed.size());
+    for (const auto &[id, record] : changed)
+        changes.push_back({id, &record});
+    if (auto fits = check_interacts(changes); !fits)
+        return fits;
     auto worlds = moved_worlds(moved);
     if (!worlds)
         return worlds.error();
     if (instances) {
-        std::vector<Change> changes;
-        changes.reserve(changed.size());
-        for (const auto &[id, record] : changed)
-            changes.push_back({id, &record});
         if (auto placed = check_placed(worlds.value(), changes); !placed)
             return placed;
     }
@@ -799,6 +987,8 @@ Result<void> Scene::commit_structure(std::span<const Change> changes, EntityId n
     }
     if (auto fits = check_instance_count(instances); !fits)
         return fits.error();
+    if (auto fits = check_interacts(changes); !fits)
+        return fits;
     // Which children each parent loses and gains, and what moves in the world: new, elsewhere, or under another parent.
     struct Kids {
         std::vector<EntityId> gone, came; // Ascending, as the changes are.
@@ -911,6 +1101,7 @@ Result<void> Scene::commit_structure(std::span<const Change> changes, EntityId n
             continue; // Made and removed since: a transaction taken back may name it.
         auto e = w.entity(it->second);
         note_local(id, e.get<Transform>());
+        forget_key(id, e);
         e.destruct();
         entities_.erase(it);
         structural = true;
@@ -965,6 +1156,7 @@ Result<void> Scene::commit(const SceneSnapshot &s) {
     for (auto it = entities_.begin(); it != entities_.end();) {
         if (!std::ranges::binary_search(s.entities, it->first, {}, &EntityRecord::id)) { // matrices() found them sorted.
             note_local(it->first, w.entity(it->second).get<Transform>());
+            forget_key(it->first, w.entity(it->second));
             w.entity(it->second).destruct();
             it = entities_.erase(it);
         } else

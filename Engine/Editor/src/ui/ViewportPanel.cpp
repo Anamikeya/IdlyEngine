@@ -1,5 +1,6 @@
 #include "EditorUI.hpp"
 #include <engine/player/game_hud.h>
+#include <engine/player/page_picture.h>
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -34,6 +35,7 @@ void EditorUI::report_assets() {
     reported_asset_problems = std::move(current);
 }
 void EditorUI::viewport() {
+    read_picture = player::page_picture(renderer, session.content(), session.chooser()); // Without a run the last one is given back.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0,0});
     bool visible;
     if (viewport_maximized) {
@@ -77,14 +79,19 @@ void EditorUI::viewport() {
     // The renderer outlines what is selected around its silhouette (slice 7); the game's own view shows none.
     session.view_flags.outlines = !game && !game_view;
     renderer.set_outline_width(px(2) * io.DisplayFramebufferScale.x);
+    // In the game's own view the outline is the game's, round what the player can use; else it is the selection's.
+    const auto outline = game ? session.play_highlight().value_or(runtime::default_highlight) : runtime::default_highlight;
+    renderer.set_outline_color(float(outline[0]), float(outline[1]), float(outline[2]));
     session.grid_spacing = snap.grid_size;
+    interactions.update(session, ImGui::GetTime(), show_interactions);
     auto snapshot = session.frame(double(size.x) / size.y);
     if (!snapshot) { log(snapshot.error().message); ImGui::End(); return; }
     frame = snapshot.value();
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList()); ImGuizmo::SetRect(origin.x, origin.y, size.x, size.y);
     ImGuizmo::SetOrthographic(frame->camera.lens.orthographic_half_height > 0);
-    gizmo(origin, size);
-    const bool colliders_left_out = !game && !game_view && collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
+    const auto spot = !possessed() && !game_view ? spot_overlay(origin, size) : std::nullopt;
+    if (!spot_gizmo(origin, size)) gizmo(origin, size);
+    const bool colliders_left_out = !game && !game_view && !interactions.shown_preview() && collider_outlines(origin, size); // All with Colliders on; else the selection's mesh and hull colliders.
     if (session.view_flags.bones && !game && !game_view) bone_overlay(origin, size);
     if (session.view_flags.ragdolls && !game && !game_view) ragdoll_overlay(origin, size);
     if (show_markers && !playing() && !game_view) horde_guides_overlay(origin, size);
@@ -97,7 +104,10 @@ void EditorUI::viewport() {
     // inspected as before.
     if (!game && !game_input.captured && hovered && session.scripts_take_input() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         game_input.capture(window);
+    } else if (camera_control.clicked() && !game && spot && !io.KeyCtrl) {
+        interactions.select_spot(spot);
     } else if (camera_control.clicked() && !game) {
+        interactions.select_spot(std::nullopt);
         const auto hit = marker ? EditorSession::Picked{marker, std::nullopt} : session.pick_object(*frame, (io.MousePos.x-origin.x) / size.x * 2-1, 1-(io.MousePos.y-origin.y) / size.y * 2);
         session.click(hit, io.KeyCtrl);
     }
@@ -302,6 +312,13 @@ void EditorUI::viewport_overlay(ImVec2 origin, ImVec2 size) {
     }
     overlay_hovered = ImGui::IsAnyItemHovered() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 }
+// ImGuizmo takes depth to run from 0 to 1 and starts its rays at 0. With OpenGL's -1 to 1 that is the middle of what an
+// orthographic view holds, below the scene: a thing dragged by its middle then went up or down as well.
+void EditorUI::gizmo_camera(float (&view)[16], float (&projection)[16]) const {
+    for (int i = 0; i < 16; ++i) { view[i] = float(frame->camera.view.matrix[i]); projection[i] = float(frame->camera.projection.matrix[i]); }
+    const auto &from = frame->camera.projection.matrix;
+    for (int column = 0; column < 4; ++column) projection[column * 4 + 2] = float((from[std::size_t(column * 4 + 2)] + from[std::size_t(column * 4 + 3)]) / 2);
+}
 void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
     const auto &io = ImGui::GetIO();
     // Where the selection is drawn: on its joint, when it is attached to one, and an instance where its set places it.
@@ -317,7 +334,7 @@ void EditorUI::gizmo(ImVec2 origin, ImVec2 size) {
         if (const auto center = project({world->matrix[12], world->matrix[13], world->matrix[14]}, origin, size))
             ui_map.mark("Gizmo.Center", {center->x - 1, center->y - 1}, {center->x + 1, center->y + 1});
     float view[16], projection[16];
-    for (int i = 0; i < 16; ++i) { view[i] = float(frame->camera.view.matrix[i]); projection[i] = float(frame->camera.projection.matrix[i]); }
+    gizmo_camera(view, projection);
     if (!gizmo_active) {
         for (int i = 0; i < 16; ++i) gizmo_matrix[i] = float(world->matrix[i]);
         gizmo_id = session.selection();
@@ -453,6 +470,17 @@ void EditorUI::game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 si
     const std::string title = player::hud_title(session.play_game_name());
     player::HudOptions options;
     options.title = title.c_str();
+    const auto bound = session.game_input_bindings();
+    const std::string controls = bound ? player::hud_keys(*bound, game_input.gamepad, true, true) : std::string();
+    options.controls = controls.c_str();
+    if (const auto *chooser = session.chooser(); chooser && hud.phase == gameplay::GamePhase::Playing) {
+        const auto &offer = chooser->offer();
+        player::InteractionHud with{session.game_input_bindings().get(), game_input.gamepad, {}};
+        if (offer.target) with.at = project({offer.focus.x, offer.focus.y, offer.focus.z}, origin, size);
+        auto *draw = ImGui::GetWindowDrawList();
+        options.list = offer.page ? player::draw_page(draw, origin, size, offer, with, read_picture)
+                                  : player::draw_interactions(draw, origin, size, offer, with);
+    }
     auto action = player::draw_game_hud(hud, origin, size, game_input.captured, options);
     if (stopped()) { // The game goes on with the toolbar's Continue, not with a click on it.
         const auto text = "STOPPED at " + session.script_stop_text() + " - Continue in the toolbar, Esc stops the game";

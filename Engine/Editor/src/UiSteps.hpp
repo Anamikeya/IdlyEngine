@@ -4,16 +4,21 @@
 // real-input run: it shows what the panels do with a click or a key, not that Windows delivers one. One step a line:
 //
 //   click Script.Break.5         by the control's name in the UI map; right_click and double_click too
+//   drag Gizmo.Center 40 -12     holds the left button there, moves it so many pixels, and lets go
 //   key Shift+F11
 //   type self.hp < 10
+//   run Viewport.FocusSelected   an editor command
+//   capture moved.ppm            the window as it is then, beside the UI map
 //   expect debug_stop=S:5        a field of the --game-log line; waits for it up to ten seconds
 //
 // The editor closes after the last step. A step that cannot be done ends it with exit code 1 and what was there instead.
 #include "ui/EditorUI.hpp"
 
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::editor {
@@ -21,6 +26,8 @@ class UiSteps {
     std::vector<std::string> steps_;
     std::size_t at_ = 0;
     int phase_ = 0, wait_ = 0;
+    std::string capture_;
+    ImVec2 from_{}; // Where a drag began.
     std::chrono::steady_clock::time_point since_ = std::chrono::steady_clock::now();
     static constexpr int settle = 4; // Frames between two events, for panels that answer a frame later.
 
@@ -42,8 +49,9 @@ public:
         }
     }
     bool any() const { return !steps_.empty(); }
+    std::string take_capture() { return std::exchange(capture_, {}); } // After a frame was drawn: the file it goes to.
     // Before each frame. True once every step was done.
-    bool frame(const EditorUI &ui) {
+    bool frame(EditorUI &ui) {
         if (wait_ > 0) { --wait_; return false; }
         if (at_ == steps_.size()) return true;
         auto &io = ImGui::GetIO();
@@ -89,7 +97,42 @@ public:
                 wait_ = clicks == 2 ? 1 : settle;
                 if (++phase_ > clicks * 2) next();
             }
-        } else fail_step("a step is click, right_click, double_click, key, type or expect");
+        } else if (verb == "run") {
+            if (!ui.registry.run(what)) fail_step("no such command can run now");
+            next();
+        } else if (verb == "capture") {
+            // What the step before did is drawn by then.
+            if (phase_++ == 0) wait_ = 30;
+            else {
+                capture_ = what;
+                next();
+            }
+        } else if (verb == "drag") {
+            constexpr int moves = 8;
+            const auto name = what.substr(0, what.find(' '));
+            float x = 0, y = 0;
+            if (std::istringstream by(what.substr(name.size())); !(by >> x >> y)) fail_step("a drag is a control and how far, in pixels: drag Gizmo.Center 40 -12");
+            if (phase_ == 0) {
+                const auto place = ui.ui_map.find(name);
+                if (!place) {
+                    if (late) fail_step("no control of that name is on screen");
+                    wait_ = 0;
+                    return false;
+                }
+                from_ = {((*place)[0] + (*place)[2]) / 2, ((*place)[1] + (*place)[3]) / 2};
+                io.AddMousePosEvent(from_.x, from_.y);
+            } else if (phase_ == 1) io.AddMouseButtonEvent(0, true);
+            else if (phase_ < 2 + moves) {
+                const float share = float(phase_ - 1) / moves;
+                io.AddMousePosEvent(from_.x + x * share, from_.y + y * share);
+                wait_ = 1;
+            } else {
+                io.AddMouseButtonEvent(0, false);
+                next();
+                return false;
+            }
+            ++phase_;
+        } else fail_step("a step is click, right_click, double_click, drag, key, type, run, capture or expect");
         return false;
     }
 };

@@ -1,0 +1,32 @@
+# phone_room_250_pictures_3: pictures, district, autopilot 1, scene room_250.scene, time_pictures 300,900,1800
+# before: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1238 MiB
+# after: battery 35.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [921, 2054] MHz; MemAvailable 918 MiB
+--------- beginning of main
+12-27 12:39:35.615 23913 23972 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene room_250.scene, pictures timed at ticks 300,900,1800
+12-27 12:39:35.679 23913 23972 I GameEngine: Opened Full Room 1.0, scene room_250.scene, its run started in 20 ms
+12-27 12:39:35.893 23913 23972 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:39:35.893 23913 23972 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 12:39:35.894 23913 23972 I GameEngine: The autopilot pressed Play
+12-27 12:39:38.493 23913 23972 I GameEngine: First frame after 2916 ms, 1640x720
+12-27 12:39:38.493 23913 23972 I GameEngine: The system bars are hidden
+12-27 12:39:45.898 23913 23972 I GameEngine: 42.9 fps; ms a frame: update 0.3, ui 0.6, build 6.8, render 10.9, slowest frame 172; 449 ticks in 10.0 s; 0 agents; last frame: 260 renderables, 0 instances drawn, GPU 18.2 ms
+12-27 12:39:45.899 23913 23972 I GameEngine: memory: GPU 102.8 MiB: textures 75.0, meshes 8.0, targets 7.0, other 12.7; decoded assets 63.9 MiB
+12-27 12:39:45.899 23913 23972 I GameEngine: memory, largest: 0.3 MiB Room/object_245_colour.png, 0.3 MiB Room/object_175_colour.png, 0.3 MiB Room/object_120_normal.png, 0.3 MiB Room/object_100_normal.png, 0.3 MiB Room/object_140_colour.png, 0.3 MiB Room/object_160_normal.png, 0.3 MiB Room/object_150_colour.png, 0.3 MiB Room/object_130_colour.png, 0.3 MiB Room/object_170_normal.png, 0.3 MiB Room/object_140_normal.png
+12-27 12:39:55.904 23913 23972 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.5, build 5.6, render 5.5, slowest frame 37; 601 ticks in 10.0 s; 0 agents; last frame: 260 renderables, 0 instances drawn, GPU 15.4 ms
+12-27 12:39:55.905 23913 23972 I GameEngine: memory: GPU 102.8 MiB: textures 75.0, meshes 8.0, targets 7.0, other 12.7; decoded assets 63.9 MiB
+12-27 12:40:05.908 23913 23972 I GameEngine: 59.8 fps; ms a frame: update 0.3, ui 0.5, build 5.7, render 5.6, slowest frame 37; 600 ticks in 10.0 s; 0 agents; last frame: 260 renderables, 0 instances drawn, GPU 16.5 ms
+12-27 12:40:05.910 23913 23972 I GameEngine: memory: GPU 102.8 MiB: textures 75.0, meshes 8.0, targets 7.0, other 12.7; decoded assets 63.9 MiB
+12-27 12:41:27.931 23913 23972 I GameEngine: picture tick 300 scene 984x432: 12.436 ms (middle half 12.178 to 12.582), thread 2.231 ms (middle half 1.553 to 2.685), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 300 whole 1640x720: 15.458 ms (middle half 15.284 to 15.633), thread 2.816 ms (middle half 1.455 to 3.663), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 300 outlined 1640x720: 19.174 ms (middle half 18.792 to 19.894), thread 4.497 ms (middle half 3.888 to 5.117), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 900 scene 984x432: 8.535 ms (middle half 8.366 to 8.774), thread 1.648 ms (middle half 0.926 to 1.982), 15 rounds of 13 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 900 whole 1640x720: 11.803 ms (middle half 11.693 to 11.890), thread 2.338 ms (middle half 1.091 to 3.091), 15 rounds of 11 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 900 outlined 1640x720: 15.063 ms (middle half 15.009 to 15.125), thread 3.753 ms (middle half 2.055 to 4.742), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 1800 scene 984x432: 13.196 ms (middle half 12.966 to 13.333), thread 2.289 ms (middle half 1.324 to 2.588), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 1800 whole 1640x720: 16.453 ms (middle half 16.280 to 16.677), thread 3.620 ms (middle half 2.937 to 4.166), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 1800 outlined 1640x720: 19.717 ms (middle half 19.454 to 20.012), thread 4.323 ms (middle half 3.600 to 5.152), 15 rounds of 10 pictures
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 300 the outline adds 3.852 ms (middle half 3.280 to 4.425)
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 900 the outline adds 3.242 ms (middle half 2.968 to 3.360)
+12-27 12:41:27.932 23913 23972 I GameEngine: picture tick 1800 the outline adds 3.320 ms (middle half 2.948 to 3.830)
+12-27 12:41:27.932 23913 23972 I GameEngine: picture check: twice the pictures took 1.996 times as long (2 is right; middle half 1.979 to 2.018 of 45)
+12-27 12:41:27.932 23913 23972 I GameEngine: The pictures are timed

@@ -24,10 +24,10 @@ COMPONENTS <component_count>
   scene keeps its `next_id`; it is not compacted on save.
 - `ENTITY`: stable ID, parent ID (0 = root), quoted name (`\"` and `\\` escapes, at most 256 bytes, no control
   characters), local translation, rotation quaternion (x, y, z, w) and scale.
-- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL`, `SCRIPT` and `INSTANCES`
+- `COMPONENTS`: at most one `MESH`, `CAMERA`, `LIGHT`, `BODY`, `ENVIRONMENT`, `EMITTER`, `ANIMATOR`, `ANIMGRAPH`, `ATTACH`, `RAGDOLL`, `SCRIPT`, `INSTANCES` and `INTERACT`
   per entity, and up to 64 `COLLIDER`, 64 `MATSLOT`, 16 `BEHAVIOR` and 256 `RAGBONE` records per entity. The writer sorts them by
   entity, then `MESH` with its `MATSLOT`s, `CAMERA`, `LIGHT`, `BODY`, `COLLIDER`, `ENVIRONMENT`, `BEHAVIOR`, `EMITTER`, `ANIMATOR`
-  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`, `INSTANCES`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
+  with its `ANIMGRAPH`, `ATTACH`, `RAGDOLL` with its `RAGBONE`s, `SCRIPT`, `INSTANCES`, `INTERACT`; the reader accepts any order, keeping colliders, behaviors and ragdoll bones in file
   order and slots sorted, except that a `RAGBONE` must come after its entity's `RAGDOLL`.
   An `INSTANCES` record is one record, however many `I` lines it has: they are part of it and not counted here.
 
@@ -53,6 +53,7 @@ Colors are sRGB in [0, 1], as picked in the editor. Renderers convert them to li
 | `RAGBONE <entity> "<bone>" <body> <radius> <density> <swing> <twist>` | joint name quoted, 1 to 256 bytes, each at most once per entity; `body`: `0` as generated, `1` a body of its own, `2` none; radius in [0, 100] m, `0` sized from the skin; density in [0, 100000], `0` the ragdoll's; swing `-1` or [0, 180], twist `-1` or [0, 178], `-1` the ragdoll's | Settings for one bone of the entity's `RAGDOLL`, over what is generated for it. With `body` none the bone has neither a body nor a capsule and only follows its parent |
 | `SCRIPT <entity> <script> <count> [<name> <type> <value>]...` | `script`: asset reference to a `.lua` file, or `-`; at most 64 values, each name 1 to 64 letters, digits or `_` not starting with a digit, at most once; `type` and value: `n` a finite number, `b` `0` or `1`, `t` quoted text of at most 4096 bytes without control characters, `v` three finite numbers, `c` four in [0, 1] (an sRGB color with linear alpha), `e` an entity ID (`0` none), `a` an asset reference | Runs a Lua script on the entity in Play and Simulate (Milestone 6). The values are those that differ from the defaults the script declares; the others come from the script, so changing a default there reaches every entity that kept it. A value for a property the script no longer declares is kept, so nothing is lost by renaming one. An entity value may name an entity that no longer exists; duplicating a subtree points the values naming its entities at their copies |
 | `INSTANCES <entity> <collide> <shadows> <count>`, then `count` lines `I <px> <py> <pz> <qx> <qy> <qz> <qw> <sx> <sy> <sz>` | `collide`: `none`, `box`, `hull` or `mesh`; `shadows`: `0` or `1`; `count`: 0 to 65,536, and at most 200,000 in all sets of a scene; each `I` line as an `ENTITY`'s translation, rotation and scale, with every scale above 0 when `collide` is `mesh`. Needs a `MESH` on the entity, before or after it | An instance set (Milestone 12, slice 2a): the entity's mesh placed `count` times, relative to the entity, without an entity each. A placement is addressed by its index, the order of the lines; it has no ID or name. `collide` is what each placement collides with, `shadows` whether they cast shadows. They are drawn since slice 2b (`docs/architecture/007-materials-lighting-gameplay.md`), the mesh at each placement and not at the entity; they collide since slice 4: `box` is the box around the model (a cube of 1 m for a built-in cube or sphere, a slab 0.1 m under a plane), `hull` its convex hull and `mesh` its triangles (a built-in mesh: its box, or a ball for a sphere), at each placement and never at the entity, with a default collider's friction and filter. Only while no body on the entity or above it moves |
+| `INTERACT <entity> <object> "<key>" <states> [<state> <value>]... <links> [<state> "<key>" <state>]...` | `object`: asset reference to a `.object` file (below), or `-`; key quoted, empty or 1 to 64 letters, digits or `_`, not starting with a digit, unique in the scene; at most 16 states and 16 links, names as keys; a state at most once in each list | An interactive object (Milestone 14): the file says what kind of thing it is, the key is this one's own name in saves, tests and links. The states are those that start otherwise than with the file's first value: this drawer starts locked. A link says that this object's state follows a state of the object with that key, so a wall switch works a lamp; a ring of states is refused ("States follow each other in a ring: ..."). A key no entity has, and names the file does not have, are allowed in a scene and refused by Package Project, and so is a state that both follows another and starts with a value of its own. A copy gets the next free key (`chair`, `chair_2`, `chair_3`), and links inside what is copied follow the copies; what `engine.spawn` makes has no key, so its links to what was copied with it are gone. A running game plays them since slice 2b (`docs/architecture/007-materials-lighting-gameplay.md`, "Interactions"): characters walk up, sit, open and reach, and states change. Parts move, links and `clear` work since 2c. Nothing is offered to a player's press yet (2d) or taken (3a) |
 
 An asset reference is `-` (none), or the 16 hex digit asset ID followed by the quoted path inside the project's
 `Assets` folder (at most 1024 bytes, no control characters): `MESH 1 cube 1 1 1 0.65 0 6a1f0c3e9b2d4a01 "models/helmet.glb" - - 1 1`.
@@ -64,6 +65,12 @@ A model's `.meta` may ask for levels of detail (Milestone 12, slice 3): `lod.cou
 them; 1, none, when absent), `lod.ratio = 0.5` (the share of triangles each level aims to keep of the one before) and
 `lod.error = 0.01` (how far a vertex of the model may be from a level, as a share of the model's longest side). They are
 made when the model is loaded, change only how it is drawn (document 007), and no scene names them.
+
+The `.meta` of an image, or of a model for the images inside it, may say how packing compresses them (Milestone 14, slice 6a), if
+`Game.project` has the line `textures compressed`: `texture.compress = auto` (or `high`, `small`, `off`), `texture.compress_normals`
+(the same words, for normal maps alone; absent: as `texture.compress`) and `texture.max_size = 1024` (1 to 16384 texels). What a pack
+then holds is described in `Engine/Assets/include/engine/assets/block_texture.h`: finished textures in its folder `Textures`, and in place of
+the image a short text that names them by use. The player draws them since slice 6b (document 007).
 
 An entity with `COLLIDER` records but no `BODY` is a static collider.
 
@@ -214,6 +221,92 @@ transition jump_start jump_loop exit_ratio 0.9
   reserved. Every state must be reachable from the start. At most 32 parameters, 64 states, 256 transitions, 8 points a
   blend space and 8 conditions a transition. Every error names its line.
 
+## Object files
+
+A `.object` file in the asset folder (`engine::assets::parse_object`, `write_object`, `engine/assets/object_file.h`;
+Milestone 14, slice 2a) says what one kind of thing is: its states, its parts and where they are in each state, where a body
+stands and a hand grips, and what can be done with it. Any number of entities name one file in their `INTERACT` records, and
+it is read once. It is text: the line `ENGINE_OBJECT 1`, then one thing a line, `#` starting a comment. Positions are metres
+in the object's own space, +Y up and +Z its front; rotations are degrees about x, y and z.
+
+```
+ENGINE_OBJECT 1
+name "Drawer"
+state drawer closed open                    # a state and its values; the first is the default
+part tray "Tray"                            # the child entity of this name
+pose tray drawer closed at 0 0 0            # where the part is in this state, from where it was authored
+pose tray drawer open at 0 0 0.30 time 0.4
+point front on tray at 0 0 0.72 yaw 180
+point grip on tray at 0 0 0.02
+place inside on tray at 0 0.03 -0.20 size 0.30 0.10 0.25 when drawer open
+
+action open "Open"
+  when drawer closed
+  stand front
+  enter reach                               # the character's own clip for the grip's height
+  hand any grip
+  set drawer open at touch
+```
+
+A chair, a table, a folder, a stool based on the chair and a character: `docs/evidence/m14-objects/Objects`. What each line is
+for: `docs/MILESTONE_14_PLAN.md`, 2.1. Options in brackets may come in any order, but `when` is the last: it reads to the
+end of the line.
+
+The object's own lines, before its first action:
+
+- `based_on "<file>"`: the first line after the head. All of that file, with the lines here in place of its own of the same
+  name: a state, part, point, place, `carry` or action by its name (an action with all its lines), a `pose` by part, state and
+  value, `name` and `size`. A `show` replaces all that the base says of that part and state, the first `page` all of the
+  base's pages, and tags are added. A file may be based on one that is based on another.
+- `name "<text>"`, required (or the base's).
+- `state <name> <value> <value>...`: 2 to 8 values.
+- `part <name> "<child>" [model "<path>"] [collide <box, hull or none>]`: the entity of that name under this one, at any depth,
+  but not under another interactive object. `self` is the entity itself. Model and collider are for placing one from nothing (the editor's `Create > Place Object`, `entity_create` with `object` over MCP).
+- `pose <part> <state> <value> at <x y z> [rot <x y z>] [time <seconds>]` and `show <part> <state> <value>`: one state moves a
+  part and one state shows it.
+  `at` and `rot` are a shift and a turn from where the scene has the part, along the part's own axes there, in its scale; a value without a `pose` is that place. A part turns the shorter
+  way round. Without `time` a pose takes as long as the one it leaves, so one `time` does for a door; with neither it is there at once. A part that moves and has colliders needs a kinematic body. A part with `show` lines is
+  seen, lit and emitting only in a state one of them names; its colliders stay.
+- `point <name> [on <part>] at <x y z> [yaw <degrees> or rot <x y z>]`; `yaw d` is `rot 0 d 0`. A point named `focus` is what the player looks at to choose the thing and where
+  its list stands (Milestone 14, slice 2d), on a part that moves if it should go along; without one that is the middle of what is drawn of it, measured again when a part moves.
+- `place <name> [on <part>] at <x y z> [yaw or rot] size <x y z> [when <state> <value> [and ...]]`: room for things that are put down (Milestone 14, slice 3a). `at` is the middle of its
+  floor and `size` the room over it: a thing goes there only where its own box fits in it and nothing solid is. The furniture's own colliders count, so the top of what it stands on must not be higher than `at`, and a drawer that is one solid box has no room in it. While its `when` does not hold nothing can be put there or taken out. What the scene has lying in a place of a
+  part that moves must be a child of that part; the run says so in its issues where it is not.
+- `size <x y z>` is the box of a thing that can be carried, and its middle is the object's own zero. +Z is its front, the side it is gripped at: put down, that side is towards the person. It can also be gripped and laid turned by quarters.
+- `carry hand at <x y z> [rot <x y z>]`: where the thing is in the **left** hand; the right has it mirrored. The axes are the grip's: its zero is the palm, the fingers point along -Z and +Y is the back of the hand. So a folder with its
+  near edge 2.5 cm inside the palm has `at 0 0 -0.13`; `rot 35 0 0` has the fingers point 35 degrees down onto it, for reaching over an edge, and `at` turns with it. `carry view at ... [rot ...]`: before a first person's eyes and turned with the look, +X to the left and +Z ahead
+  (without the line: low on the left); `carry chest at ... [rot ...]` (slice 3b): where it is while an action with `hold_at chest` runs, from the middle between the shoulders, +X to the left and +Z ahead. A thing that is taken needs `size` and `carry hand`. `tag <word>` is what `holding <tag>` asks for.
+- `page "<text>"` (`\n` for a new line) or `page image "<path>"`, a picture of the project's assets. An action with `read` shows them large on the screen, one at a time, in the file's order. Text far longer than about 900 characters gets small on a phone.
+- `action <name> "<text>"`, and after it that action's lines, each at most once except `hand`, `set` and `after`:
+  `kind <once, stay, take or put>`, `when <condition> [and <condition>]...`, `from <posture>...`, `uses <body or hands>`,
+  `first <action>`, `stand <point>...`, `exit <point>...`, `hold <point>`, `posture <name>`, `reach <metres>`,
+  `enter "<clip>"` or `enter reach`, `loop "<clip>"`, `leave "<clip>"`, `hand <left, right or any> <point>... [from <seconds>
+  to <seconds>]`, `hand left <point>... or right <point>... [from ... to ...]` (slice 3b: the first where it is free, else the other with its own points, as many), `set [held or actor] <state> <value> at <seconds or touch>`, `after <state> <value>`, `take <left, right or
+  any> at <seconds or touch>`, `put at <seconds or touch>`, `hold_at chest`, `read`, `say "<text>"`.
+- An action of `kind take` needs `take <hand> at ...`, one of `kind put` needs `put at ...`. With `uses hands`, as the examples have it, neither needs a `stand` or a `hand` line, also for who stands: where to stand and which side to grip follow from where the thing lies. With `hand` a grip is named.
+- An action that reads is a `stay` that `uses hands`, `when self held`: `hold_at chest`, a `hand` line for each hand with its point on the thing, and `read`. `set <state> <value> at ...` opens the thing and `after` shuts it. The folder of `Samples/InteractionProof` is an example.
+- A condition is `<state> <value>`, `self free`, `self held`, `holding <tag> [<state> <value>]`, `actor <state> <value>` or
+  `clear <x y z> size <x y z>` (the middle of a box in the object's space with nothing solid in it but the object and who asks). `var` is refused: it needs Milestone 15.
+
+A character's file has `character "<name>"` in place of `name`, first after the head (or after `based_on`), and `upper_body
+"<joint>"`, `mirror "<left>" "<right>"`, `arm left "<upper arm>" "<forearm>" "<hand>" bend <x y z> palm <x y z> fingers <x y z>
+faces <x y z>` (the axis the elbow opens about, and in the hand's space the middle of the closed hand, where the fingers point
+and where the palm faces; the right arm is made by mirroring), `leg left "<thigh>" "<shin>" "<foot>" "<toes>" bend <x y z> stand
+"<clip>"` (optional; the axis the knee opens about in the shin's space, and the clip the character stands still in: with this line the
+feet of somebody who steps up to a thing are set down and stay where they are, else the walk of its animation graph is seen), `reach <name> <low> to <high> "<clip>" <left or right> touch
+<seconds>`, `state`, and `posture <name> camera <height> cone <degrees> pitch <degrees>`.
+
+Names are letters, digits and `_`, not starting with a digit, at most 64 bytes; `self`, `held`, `actor`, `holding`, `clear`,
+`var`, `and`, `or`, `from` and `when` are reserved, and no state is called `at` (that is where a thing is, in what `Interactions::remember` gives). At most 64 KiB, 16 states, 32 parts, 64 points, 32 places, 32 actions, 32 pages,
+16 tags, 8 conditions in a `when` and 16 `set` lines in an action.
+
+Every error names its line, what it found and what it expected: `line 14: action 'open': unknown point 'handle'; the points are
+front and grip`. Unknown names are refused, and what could never work: a `when` that contradicts itself, a `stay` of the body
+with no `exit`, `at touch` without `enter reach`, a `put` without `when self held`, a ring of `based_on`. An error that comes from
+what the base says is told with the line of `based_on` and the base's name. What only a scene can tell (no child of a part's
+name, a start value or a link the files do not have) is checked by `engine::gameplay::check_object_use` and stops Package
+Project.
+
 ## Earlier versions
 
 Milestone 10 added the `mesh` and `hull` shapes, and the model reference after them, without a new version: a line of
@@ -227,6 +320,10 @@ are unchanged. The per-entity record cap grew by one with it.
 Milestone 12 (slice 2a) added the `INSTANCES` record in the same way, still version 8: a scene without an instance set is
 byte for byte what it was, and an older reader refuses one that has it with `Unsupported component kind 'INSTANCES'`. It
 gets as far as that name because the `I` lines are not counted in `COMPONENTS`. The per-entity record cap grew by one again.
+
+Milestone 14 (slice 2a) added the `INTERACT` record in the same way, still version 8: a scene without an interactive object is
+byte for byte what it was, and an older reader refuses one that has it with `Unsupported component kind 'INTERACT'`. The
+per-entity record cap grew by one again.
 
 - **Version 7** (Milestone 5): no `SCRIPT` record.
 - **Version 6** (Milestone 4): no `EMITTER`, `ANIMATOR`, `ATTACH`, `RAGDOLL` or `RAGBONE` record.
@@ -271,5 +368,5 @@ Loading is all-or-nothing: a file that fails any check leaves the open scene unt
   scene it could not save.
 
 Tests: `Engine/Core/tests/CoreTests.cpp` (`serialization_roundtrip`, `components`, `malformed_serialization`,
-`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`, `format_v8_instances`, `refusals_keep_their_words`) and the editor's `persistence`,
+`bounded_parser_and_stream_flags`, `physics_components`, `asset_references`, `format_v6` to `format_v8_scripts`, `format_v8_animgraph`, `format_v8_instances`, `format_v8_interact`, `keys_of_interactive_objects`, `refusals_keep_their_words`) and the editor's `persistence`,
 `documents`, `components_and_rendering`, `physics_play`, `asset_workflow` and `acceptance_workflow` groups.

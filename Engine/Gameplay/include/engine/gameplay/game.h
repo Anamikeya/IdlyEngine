@@ -74,6 +74,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -130,6 +131,42 @@ struct HudState {
 	bool horde = false;
 	int horde_alive = 0, horde_kills = 0;
 	double health = -1, health_max = 0; // The player's; -1 when they have none.
+};
+
+// ---- Holding a character (Milestone 14): what sits, opens a drawer or is walked to one ----
+
+enum class CharacterControl : std::uint8_t {
+	Free,   // It walks by the input or a script, as always.
+	Guided, // Walked in a straight line to a point; the input and scripts do not move it.
+	Held,   // Out of the physics' hands: it stands where it is told, facing where it is told, through anything.
+};
+
+struct CharacterStatus {
+	CharacterControl control = CharacterControl::Free;
+	bool arrived = false; // Guided: within guide_reach of the point. Held: at the place, facing as told.
+	bool blocked = false; // The last walk ended short of its point and the character is free again.
+	double left = 0;      // m to the point or place, as the last tick left it.
+	CharacterPlace place; // Where it stands and faces now.
+	double speed = 0;     // m/s it walks at, sprinting apart.
+};
+
+// A guided character has arrived this close to its point, in m across the ground (and within its step height of it).
+inline constexpr double guide_reach = 0.05;
+// It is blocked after this long without getting nearer, or this long on its way unless told otherwise, in s. A tick that brings it nearer by
+// less than guide_least_speed, in m/s, or than half its own speed if that is slower, is not getting nearer.
+inline constexpr double guide_stuck_seconds = 0.5, guide_most_seconds = 4, guide_least_speed = 0.06;
+// How fast a held character steps and turns unless told otherwise: m/s, and degrees a second for a character seen from
+// outside and for the first-person player, whose view turns with it.
+inline constexpr double held_step_speed = 1, held_turn_degrees = 360, held_view_turn_degrees = 180;
+
+// How a held character sees (Milestone 14): seated it looks from lower, and a first-person player only so far round.
+struct CharacterView {
+	// m above its feet: the first-person eye's height, and what a third-person camera following it looks from.
+	std::optional<double> height;
+	// The first-person eye's place in the world, in place of `height`. The third-person camera does not use it.
+	std::optional<physics::Vec3> eye;
+	// The first-person look: this many degrees to either side of where the character faces, and between these pitches.
+	double yaw_limit = 180, pitch_min = -90, pitch_max = 90;
 };
 
 enum class DamageCause : std::uint8_t { Weapon, Impact, Script, Horde };
@@ -212,6 +249,12 @@ public:
 	void look(double dx, double dy);
 	// Writes the camera's aim into the scene; the host calls it once per rendered frame, and it is a no-op unless aim changed.
 	void update_view();
+	// How the player looks now, in radians, with every look() that no frame has written into the scene yet: what a tick has to
+	// go by, or its outcome would depend on the frames. Nothing without a first-person player.
+	struct PlayerView {
+		double yaw = 0, pitch = 0;
+	};
+	[[nodiscard]] std::optional<PlayerView> player_view() const;
 
 	void start();  // Ready to Playing.
 	void pause();  // Playing to Paused.
@@ -226,6 +269,8 @@ public:
 	[[nodiscard]] HudState hud() const;
 	[[nodiscard]] EntityId player() const noexcept;
 	[[nodiscard]] EntityId camera() const noexcept;
+	// Told of each entity the rules remove, just before it goes with all under it (Interactions::removing).
+	void on_removal(std::function<void(EntityId)> told);
 	[[nodiscard]] bool grounded() const noexcept;
 	// The player's velocity in m/s: a kinematic player's mover's, a dynamic player's body's; none without a player, or
 	// once its entity is gone.
@@ -273,6 +318,41 @@ public:
 	bool character_jump(EntityId entity);
 	// Where the last tick left it; null for an entity that is no character.
 	[[nodiscard]] const CharacterState* character(EntityId entity) const noexcept;
+
+	// ---- Holding characters (Milestone 14), both kinds alike: a character_mover, and the player on a kinematic body ----
+	// For one owner in the host, called before move_characters(), which moves them. Errors name what is wrong: no such
+	// character, or a player on a dynamic body, which cannot be held.
+
+	// The entity the person plays: the player, else what the third-person camera follows, else 0. 0 once it is gone.
+	[[nodiscard]] EntityId controlled() const;
+	// Nothing for an entity that cannot be held, or is gone.
+	[[nodiscard]] std::optional<CharacterStatus> character_status(EntityId entity) const;
+	// Whether its whole capsule has room there (ScenePhysics::character_fits), also beside what was moved in this tick: that
+	// is in the way where it was and where it goes, so what moves out of the way is asked again a tick later. False for a
+	// place that is not finite.
+	// `beside`: entities whose bodies are looked past, such as the door it goes through with.
+	[[nodiscard]] bool character_fits(EntityId entity, const CharacterPlace& place, std::span<const EntityId> beside = {}) const;
+	// Everybody who walks about: the player on a kinematic body and each character_mover, ascending.
+	[[nodiscard]] std::vector<EntityId> characters() const;
+	// Walks it to a point in a straight line at its own speed, with the mover's steps, slopes and walls. At the point it
+	// stands guided until it is held or stopped, so no input slips between. Blocked, it is free again and the status says
+	// so. Asked again it starts anew, with its whole time, `most_seconds`: a point further than it walks in that is not reached. A held character has to be let go first.
+	Result<void> walk_character_to(EntityId entity, physics::Vec3 feet, double most_seconds = guide_most_seconds);
+	// Ends such a walk; false when there is none.
+	bool stop_walking(EntityId entity);
+	// Takes it: no gravity, no sweep, no walking, no Jump. It stays where it is until it is sent somewhere. Again, no change.
+	Result<void> hold_character(EntityId entity);
+	// Sends a held character to a place, now and until told otherwise: called each tick it follows a moving one. `speed` in
+	// m/s and `turn` in degrees a second; infinity is at once, and no `turn` is the kind's own.
+	Result<void> step_character(EntityId entity, const CharacterPlace& to, double speed = held_step_speed, std::optional<double> turn = std::nullopt);
+	// How it sees while held; nothing gives it its own view back. Letting it go does too.
+	Result<void> set_character_view(EntityId entity, const std::optional<CharacterView>& view);
+	// Lets it go where it was held, also when something moved it since the last tick. Where its capsule has no room it stays
+	// held, and this is an error (Conflict): it is never let go inside anything.
+	Result<void> release_character(EntityId entity);
+	// Ends a hold or a walk where it is and asks for no room: for one who has fallen (a ragdoll) or died, whom nothing holds
+	// any more. False when there was neither.
+	bool drop_character(EntityId entity);
 
 	// ---- The third-person camera (Milestone 10): an entity with a third_person_camera behavior ----
 	// Null without one, or when it has nothing to follow; then the camera stays as authored.

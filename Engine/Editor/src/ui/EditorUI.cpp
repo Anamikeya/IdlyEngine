@@ -55,6 +55,7 @@ void EditorUI::create_items() {
     for (const auto *id : {"Create.FallingCube", "Create.FallingSphere", "Create.Floor"}) command_item(id);
     ImGui::Separator();
     command_item("Create.ParticleEmitter");
+    command_item("Create.PlaceObject");
 }
 void EditorUI::create_menu() {
     if (!ImGui::BeginPopup("Create")) return;
@@ -195,6 +196,7 @@ void EditorUI::docking() {
         ImGui::DockBuilderDockWindow("Material Editor", right);
         ImGui::DockBuilderDockWindow("Effect Editor", right);
         ImGui::DockBuilderDockWindow("Script Debugger", right);
+        ImGui::DockBuilderDockWindow("Interactions", right);
         ImGui::DockBuilderDockWindow("###3D Viewport", center);
         ImGui::DockBuilderDockWindow("Asset Browser", assets);
         ImGui::DockBuilderDockWindow("Script Editor", assets);
@@ -330,6 +332,8 @@ void EditorUI::draw() {
     docking(); toolbar();
     timed("hierarchy", [this] { hierarchy(); });
     lighting(); material_editor(); effect_editor(); animation_panel(); horde_panel();
+    timed("interactions", [this] { interactions_panel(); });
+    place_object_dialog();
     timed("inspector", [this] { inspector(); });
     timed("asset_browser", [this] { assets(); });
     timed("script_editor", [this] { script_editor(); });
@@ -365,17 +369,63 @@ struct UiRemoteHost final : RemoteHost {
     void log(Severity severity, std::string text, LogLink link) override { ui.log(severity, std::move(text), std::move(link)); }
     void document_changed(const std::filesystem::path &file) override { ui.set_scene_path(file); }
     void stop_logged() override { ui.stops_logged = ui.session.script_stops(); }
+    std::string unsaved_script() const override { return ui.script_unsaved() ? ui.script_label(ui.script_edit.id) : std::string(); }
+    std::optional<DrawnMemory> drawn_memory() const override {
+        return DrawnMemory{ui.renderer.stats(), ui.renderer.largest_assets(ui.session.resources(), player::max_largest_assets), ui.renderer.texture_formats()};
+    }
     // The viewport's own offscreen target, drawn again and read: no window pixels, so it works for a hidden window too.
-    Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) override {
+    Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width, bool with_ui) override { return with_ui ? window_part(max_width) : scene_pixels(max_width); }
+    Result<std::vector<std::uint8_t>> capture_scene(std::uint32_t max_width) override {
         const auto [width, height] = ui.renderer.viewport_extent();
         if (width == 0 || height == 0) return fail(ErrorCode::InvalidState, "The viewport has not been drawn yet");
-        std::vector<std::uint8_t> pixels;
-        for (int attempt = 0; attempt < 100 && pixels.empty(); ++attempt) pixels = ui.renderer.readback_viewport(); // Empty while the GPU is behind.
-        if (pixels.size() != std::size_t(width) * height * 4) return fail(ErrorCode::InvalidState, "The viewport could not be read back; try again");
-        for (std::size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255; // The target's alpha is what the passes left.
+        const auto flags = ui.session.view_flags;
+        ui.session.view_flags.outlines = false;
+        const auto frame = ui.session.frame(double(width) / height);
+        ui.session.view_flags = flags;
+        if (!frame) return fail(ErrorCode::InvalidState, frame.error().message);
+        int across = 0, down = 0;
+        glfwGetFramebufferSize(ui.window, &across, &down);
+        if (across <= 0 || down <= 0) return fail(ErrorCode::InvalidState, "The editor's window is minimized, so it draws nothing");
+        // The next frame draws the editor's own view again.
+        bool drawn = false;
+        for (int attempt = 0; attempt < 100 && !drawn; ++attempt) drawn = ui.renderer.render(*frame.value(), ui.session.resources(), ImGui::GetDrawData(), unsigned(across), unsigned(down));
+        if (!drawn) return fail(ErrorCode::InvalidState, "The graphics card is behind; try again");
+        return scene_pixels(max_width);
+    }
+
+private:
+    static std::vector<std::uint8_t> read(const std::function<std::vector<std::uint8_t>()> &pixels) {
+        std::vector<std::uint8_t> out;
+        for (int attempt = 0; attempt < 100 && out.empty(); ++attempt) out = pixels(); // Empty while the GPU is behind.
+        for (std::size_t i = 3; i < out.size(); i += 4) out[i] = 255; // The target's alpha is what the passes left.
+        return out;
+    }
+    static Result<std::vector<std::uint8_t>> as_png(const std::vector<std::uint8_t> &pixels, std::uint32_t width, std::uint32_t height, std::uint32_t max_width) {
+        if (pixels.empty() || pixels.size() != std::size_t(width) * height * 4) return fail(ErrorCode::InvalidState, "The viewport could not be read back; try again");
         std::uint32_t w = 0, h = 0;
         const auto shrunk = shrink_rgba(pixels, width, height, max_width, w, h);
         return remote::encode_png(shrunk, w, h);
+    }
+    // The viewport's own offscreen target, drawn again and read: no window pixels, so it works for a hidden window too.
+    Result<std::vector<std::uint8_t>> scene_pixels(std::uint32_t max_width) const {
+        const auto [width, height] = ui.renderer.viewport_extent();
+        if (width == 0 || height == 0) return fail(ErrorCode::InvalidState, "The viewport has not been drawn yet");
+        return as_png(read([this] { return ui.renderer.readback_viewport(); }), width, height, max_width);
+    }
+    // The window as its last frame drew it, into a target of its own, and of that the viewport.
+    Result<std::vector<std::uint8_t>> window_part(std::uint32_t max_width) const {
+        int across = 0, down = 0;
+        glfwGetFramebufferSize(ui.window, &across, &down);
+        const auto scale = ImGui::GetIO().DisplayFramebufferScale;
+        const int left = std::clamp(int(std::lround((ui.viewport_center.x - ui.viewport_size.x / 2) * scale.x)), 0, std::max(across, 0));
+        const int top = std::clamp(int(std::lround((ui.viewport_center.y - ui.viewport_size.y / 2) * scale.y)), 0, std::max(down, 0));
+        const int wide = std::min(int(std::lround(ui.viewport_size.x * scale.x)), across - left), high = std::min(int(std::lround(ui.viewport_size.y * scale.y)), down - top);
+        if (wide <= 0 || high <= 0) return fail(ErrorCode::InvalidState, "The viewport is not to be seen in the editor's window");
+        const auto window = read([&] { return ui.renderer.readback_with_ui(unsigned(across), unsigned(down)); });
+        if (window.size() != std::size_t(across) * std::size_t(down) * 4) return fail(ErrorCode::InvalidState, "The viewport could not be read back; try again");
+        std::vector<std::uint8_t> part(std::size_t(wide) * std::size_t(high) * 4);
+        for (int y = 0; y < high; ++y) std::copy_n(window.data() + (std::size_t(top + y) * std::size_t(across) + std::size_t(left)) * 4, std::size_t(wide) * 4, part.data() + std::size_t(y) * std::size_t(wide) * 4);
+        return as_png(part, std::uint32_t(wide), std::uint32_t(high), max_width);
     }
 };
 } // namespace

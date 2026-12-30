@@ -2,6 +2,7 @@
 # a play session with its physics, game, scripts, animation, particles and ragdolls, and the frame it draws. No window,
 # ImGui, Filament or editor here, so any host can run a game.
 add_library(engine_runtime STATIC
+	include/engine/runtime/content_loading.h
 	include/engine/runtime/game_content.h
 	include/engine/runtime/scene_view.h
 	include/engine/runtime/frame_parts.h
@@ -11,12 +12,17 @@ add_library(engine_runtime STATIC
 	include/engine/runtime/project_settings.h
 	include/engine/runtime/transform_history.h
 	src/matrix_tools.h
+	src/content_loading.cpp
 	src/game_content.cpp
 	src/scene_view.cpp
 	src/frame_parts.cpp
 	src/horde_parts.cpp
 	src/vertex_animation.cpp
 	src/phone_graphics.cpp
+	src/drawn_solid.h
+	src/drawn_solid.cpp
+	src/interaction_figures.h
+	src/interaction_figures.cpp
 	src/play_session.cpp
 	src/project_settings.cpp
 	src/project_templates.cpp

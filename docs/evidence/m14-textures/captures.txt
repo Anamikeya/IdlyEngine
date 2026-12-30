@@ -1,0 +1,18 @@
+# Before slice 6b and after it, nothing compressed: slice 1c's player and materials (packaged 2026-12-28) and slice 6b's.
+PhysicsShooter, physics_shooter.scene, tick 30: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+PhysicsShooter, physics_shooter.scene, tick 300: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+PhysicsShooter, lighting_test.scene, tick 30: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+PhysicsShooter, horde_arena.scene, tick 300: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+Project, first scene, tick 120: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+roomp, room_300.scene, tick 60: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+roomp, room_300.scene, tick 900: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+
+# One pack, twice, then the same project packed with --textures none and with --textures bc, slice 6b's player.
+Full Room, room_300.scene, tick 60: 0 of 589824 pixels differ; mean 0.00 of 255, most 0, worst 8x8 block 0.00; states the same
+Full Room, room_300.scene, tick 60: 191613 of 589824 pixels differ; mean 0.30 of 255, most 28, worst 8x8 block 5.02; states the same
+Full Room, room_300.scene, tick 900: 147403 of 589824 pixels differ; mean 0.23 of 255, most 21, worst 8x8 block 2.25; states the same
+Full Room, room_300.scene, tick 1800: 196419 of 589824 pixels differ; mean 0.35 of 255, most 27, worst 8x8 block 4.53; states the same
+Full Room, still_textures.scene, tick 300: 161292 of 589824 pixels differ; mean 0.24 of 255, most 48, worst 8x8 block 4.30; states the same
+Full Room, still_room.scene, tick 300: 175418 of 589824 pixels differ; mean 0.34 of 255, most 41, worst 8x8 block 4.44; states the same
+Physics Shooter, physics_shooter.scene, tick 30: 335516 of 589824 pixels differ; mean 0.83 of 255, most 73, worst 8x8 block 3.86; states the same
+Physics Shooter, physics_shooter.scene, tick 300: 334749 of 589824 pixels differ; mean 0.82 of 255, most 73, worst 8x8 block 3.86; states the same

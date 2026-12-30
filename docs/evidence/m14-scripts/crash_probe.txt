@@ -1,0 +1,62 @@
+heap                                           ended, exit 0      123253.0 | 119275.0
+control                                        ended, exit 0      /Game/A
+asset_gc_once                                  ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_twice                                 ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_as_a_field                            ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_of_nothing                            ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_of_a_table                            ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_of_a_vec3                             ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_of_an_entity                          ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_of_a_light_userdata                   ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_as___index                            ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_as___close                            ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+asset_gc_in_a_coroutine                        ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+storage_gc                                     ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+storage_gc_twice                               ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+storage_gc_of_another                          ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+storage_gc_of_nothing                          ended, exit 0      scripts cannot call __gc: only Lua's garbage collector ends a value
+storages_to_nil                                ended, exit 0      1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe | 1.0 b Probe
+storages_to_nil_by_rawset                      ended, exit 0      3.7416573867739 b
+storages_to_nil_by_next                        ended, exit 0      3.7416573867739 b
+storages_swapped                               ended, exit 0      3.7416573867739 b
+globals_made_weak                              ended, exit 0      3.7416573867739 b
+exception_handler                              ended, exit 0      false require "Nowhere": a package name starts with a mount point, as in /Game/Textures/Brick: Nowhere
+exception_handler_a_storage                    ended, exit 0      false require "Nowhere": a package name starts with a mount point, as in /Game/Textures/Brick: Nowhere
+all_globals_to_nil                             ended, exit 0      Asset(b) Vec3(1, 2, 3) false require "Nowhere": a package name starts with a mount point, as in /Game/Textures/Brick: Nowhere
+finalized_key                                  ended, exit 0      97 0 
+finalized_value_kept                           ended, exit 0      33 0
+finalized_function                             ended, exit 0      1
+method_replaced                                ended, exit 0      0
+method_replaced_while_held_by_the_metatable    ended, exit 0      0
+property_replaced                              ended, exit 0      sol: cannot write to a readonly property
+method_replaces_itself                         ended, exit 0      1.0
+index_replaces_itself                          ended, exit 0      function: 00000227707FE240
+newindex_replaces_itself                       ended, exit 0      
+userdata_as_a_types_keys                       ended, exit 0      a userdata cannot be the key of a field of a type
+table_as_a_types_keys                          ended, exit 0      a table cannot be the key of a field of a type
+call_replaced                                  ended, exit 0      Vec3(1, 2, 3)
+type_written_in_a_coroutine                    ended, exit 0      1.0
+type_written_in_a_coroutine_and_again          ended, exit 0      1.0
+type_numbered_in_a_coroutine                   ended, exit 0      1 function: 000001841AE3F5C0
+nil_through_a_value_in_a_coroutine             ended, exit 0      nil
+nil_through_a_value_then_written               ended, exit 0      7
+nil_through_a_value_then_replaced              ended, exit 0      7
+nil_through_a_values___newindex                ended, exit 0      true
+nil_through_a_types_own_newindex               ended, exit 0      true
+exception_inside_an_exception                  ended, exit 0      false this Entity() names no entity
+exception_inside_an_exception_by_require       ended, exit 0      false require "Nowhere": a package name starts with a mount point, as in /Game/Textures/Brick: Nowhere
+exceptions_by_an_index_of_a_type               ended, exit 0      true function: 00000163F9BAD550
+handler_of_calls_replaced                      ended, exit 0      false require "Nowhere": a package name starts with a mount point, as in /Game/Textures/Brick: Nowhere | the end
+module_fails                                   ended, exit 0      false /Game/Scripts/Bad:1: a bad module
+module_fails_in_a_coroutine                    ended, exit 0      /Game/Scripts/Bad
+module_fails_in_a_coroutine_with_much_on_the_stack ended, exit 0      /Game/Scripts/Bad
+module_yields                                  ended, exit 0      false /Game/Scripts/Yields | false cannot resume non-suspended coroutine | unknown error
+class_check_swapped                            ended, exit 0      2.0 nil
+class_cast_garbage                             ended, exit 0      14.0
+storage_field_swapped                          ended, exit 0      1
+metatable_emptied                              ended, exit 0      false /Game/Scripts/Probe:2: attempt to index a userdata value
+asset_metatable_put_on_a_table                 ended, exit 0      
+a_type_of_nothing                              ended, exit 0      false table index is nil | true nil | true nil | false sol: cannot set (new_index) into this object: no defined new_index operation on usertype
+main_thread                                    ended, exit 0      
+load_without_globals                           ended, exit 0      nil
+0 of 61 crashed

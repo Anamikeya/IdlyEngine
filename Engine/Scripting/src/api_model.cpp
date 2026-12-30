@@ -363,6 +363,10 @@ private:
 					: one == "engine.ScriptName"    ? NameKind::Script
 					: one == "engine.AssetName"     ? NameKind::Asset
 					: one == "engine.SceneName"     ? NameKind::Scene
+					: one == "engine.ObjectKey"     ? NameKind::ObjectKey
+					: one == "engine.ObjectAction"  ? NameKind::ObjectAction
+					: one == "engine.ObjectState"   ? NameKind::ObjectState
+					: one == "engine.ObjectValue"   ? NameKind::ObjectValue
 													: meant.names;
 			} else {
 				made.owners.push_back(owner_named(one, line));

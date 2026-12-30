@@ -36,6 +36,7 @@ Closing the main window asks about unsaved changes. Closing the black console wi
 | **Material Editor** | Change the material selected in the Asset Browser |
 | **Effect Editor** | Change the particle effect selected in the Asset Browser |
 | **Animation** | Preview, scrub and mark the selected animator's clips. Closed until **Window > Animation** opens it, and it floats |
+| **Interactions** | See what can be done with the selected object and where one stands, sits and reaches, preview each action, and make an object interactive. Closed until **Window > Interactions** opens it, beside the Inspector |
 | **Asset Browser** | Import, find and use models, images, materials and HDR images |
 | **Message Log** | Read what the editor has told you, filtered by severity |
 | **Console** | Type commands and change settings |
@@ -217,6 +218,11 @@ beside the model) asks for them: `lod.count = 3` (1 to 4 with the model itself; 
 triangles kept from one to the next, 0.5) and `lod.error` (how far a level may stray, as a share of the model's longest side, 0.01).
 Press **Rescan** after changing them. They change only the picture, never collision or how a game runs. Measure before you rely on them:
 each level in use is one more thing to draw, and a scene of small models can get slower.
+
+**Compressed textures** are for packing only: while you edit, every texture is as you made it. The line `textures compressed` in
+`Game.project` asks for them, and the `.meta` of an image or a model says how strongly (`texture.compress`, `texture.compress_normals`,
+`texture.max_size`): `docs/PLAYER.md`, "The package". The editor never shows them, so look at the package too. It plays on the kind of
+graphics chip it was made for, PCs unless you say otherwise.
 
 If you add files to `Assets` yourself, press **Rescan**.
 
@@ -444,6 +450,46 @@ it back to its animator. Its own collider sits out while it lies, and a shot pus
 two seconds after it settles, or after ten seconds; there are at most 64 pieces at once (a new piece past that replaces
 the oldest, with no message), and Stop takes them away.
 
+## Make things usable
+
+A chair to sit on, a drawer, a switch, a folder to carry: such a thing has an **object file** (`.object`), a text that says what can be
+done with it and where. Many objects of a scene may share one file, and a change in it is a change to all of them, in every scene.
+[INTERACTIONS.md](INTERACTIONS.md) says how to write one from nothing; here is what the editor does.
+
+**From a model, without typing a number:**
+
+1. Select the model and open **Window > Interactions**. Press **Something to Sit On**, **Something to Carry** or **A Switch**. That
+   makes an object file named after it, with its points placed by the model's size. The model's front has to be its +Z. A model that is
+   scaled the same in all directions is fine; one that is stretched has to be put into a group first (`Ctrl+G`), and the group made interactive.
+2. Press **Preview** beside an action. The scene's character does it in the picture, without Play: **Run** plays it, the slider and the
+   buttons under it go to a moment. Nothing in the scene changes, and **Close Preview** shows it as it is.
+3. Click a point in the list or in the picture and drag its arrows. The preview follows the hand. `W` moves a point, `E` turns it,
+   `Esc` during the drag puts it back. From above (`Alt+J`) it is easiest to place where one stands.
+
+| In the picture | Is |
+|---|---|
+| A green ring with an arrow | Where one stands, and which way one looks |
+| A blue figure | Where the body is kept, sitting or standing |
+| An orange dot | Where a hand goes |
+| A yellow dot | Where the eyes of a first person are, or what one looks at to choose the object |
+| A box | A place where something can be put |
+
+What is wrong stands in yellow beside the action or point it is about, a moment after the last change: a hand that does not get there,
+a place to stand inside a wall. With nothing selected the panel lists the scene's objects.
+
+- **A drag of a point changes its line in the file,** and saves it at once. The rest of the file, comments too, stays as it is. It is one
+  undo step like any other. If something else has changed that point since, undo leaves it alone and says so.
+- **Undo of the three buttons** takes the component off the model and leaves the new object file in the Asset Browser, as with any new
+  asset. Pressing a button again makes another file, such as `chair_2.object`; delete the one you do not want.
+- **Create > Place Object...** puts an object into the scene from its file, with the models and colliders its parts name, in one step.
+  Dragging the file from the Asset Browser does the same. A file that names no model gives an object with nothing to see yet.
+- **In the Inspector,** *Interactive Object* has the file, the **Key** that scripts and other objects call it by, and the state it starts
+  with, or "The same as" a state of another object: a lamp that follows its switch. **Add Component** adds one.
+- **Open File** shows the text in the Script Editor. A text with a mistake is not saved, and the line is named.
+- **While the game runs** a changed file counts from the next tick, whether the change came from here or from another program. Whoever uses
+  such an object is let go first. A file with a mistake changes nothing. What the panel says is wrong goes away as the file is
+  mended. Undo waits for Stop.
+
 ## Light the scene
 
 In the **Lighting** panel, start with **Outdoor** or **Indoor**, then adjust the sky or HDR image, exposure, tone mapping and shadows.
@@ -490,7 +536,8 @@ Open **Project... > Open Physics Shooter Sample**, press **Play**, then click th
 | `Space` | Jump |
 | `Shift` | Sprint |
 | `R` | Reload, or restart once the game has ended |
-| `E` | Interact: what a script makes of it, such as pressing a button |
+| `E` | Interact: what a script makes of it, such as pressing a button; near a thing that can be used, the marked line of its list |
+| `Tab` | The next line of that list |
 | `Q` | Shoulder: a third-person camera changes sides |
 
 The sample opens from its folder in the source tree, so saving changes those tracked files. To experiment freely, copy
@@ -500,10 +547,17 @@ The sample opens from its folder in the source tree, so saving changes those tra
 engine_editor.exe --project <copy> --scene <copy>\physics_shooter.scene
 ```
 
+### What a new project has for an assistant
+
+A project made from any template in **File > Project Browser...** has an `AGENTS.md` (and a `CLAUDE.md` that points to it): a
+short guide for AI assistants, and for you, with commands that can be run as they stand. With it come the list of Lua functions,
+`EngineApi/engine.lua`, a `.luarc.json` for your Lua editor and a `.mcp.json` for Claude Code (`docs/MCP.md`, "In a new project"). They are
+yours to change, and no packaged game holds them.
+
 ### The Third Person template
 
-**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde and Third
-Person. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
+**File > Project Browser...** makes new projects from the engine's templates: Blank, Physics Shooter, Horde, Third
+Person and Room. A new project is a copy in a folder of its own, so the template never changes. Third Person (Milestone 10) is
 the Mannequin on a character mover with a camera behind it, in a test level of steps, slopes, a corridor with a low
 ceiling, crates and a rock, to a goal the HUD announces. **Play** opens on a start screen titled with the project's
 name (its `Game.project` `name`, as for every project; "PHYSICS SHOOTER" is the sample's own); click the view or
@@ -523,6 +577,12 @@ The bindings are in the project's `Game.project` (`docs/PLAYER.md`, "Input"); th
 animation graph, `Animation/Character.animgraph`, and `Scripts/CharacterAnimation.lua` starts the roll. The project's
 `README.md` says how to have Claude Code extend the level, and its `.mcp.json` already names the `engine_mcp.exe`
 beside the editor that made it (see the next section and `docs/MCP.md`).
+
+### The Room template
+
+A house of one room where things are used (Milestone 14): a door, a chair, a table to sit on, a folder to take, read and put into a drawer, a lamp and its
+switch. Its `README.md` has the keys and a tour. Select the chair or the door and open **Window > Interactions** to see how such a thing is
+made, and [INTERACTIONS.md](INTERACTIONS.md) to make one. Its tests, `Tests/*.test`, play all of it.
 
 ## Ship the game
 
@@ -545,7 +605,8 @@ they are saved; with unsaved changes, **Save and Package** saves the scene first
 **Cancel**, which leaves the folder as it was. Close the game before packaging over it: a running game's files cannot be
 replaced. Zip the folder to send it, or copy it anywhere. `docs/PLAYER.md` describes the game it makes.
 
-From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote.
+From a command line, `engine_editor.exe --package <project> <folder>` does the same and prints what it wrote. `--textures astc|bc|none` after it says for
+which graphics chip a project that asks for compressed textures gets them.
 
 What the script checker advises about the packaged scripts is in the Message Log, or printed (`docs/SCRIPTING.md`, "What the
 checker finds"). It never stops a package.

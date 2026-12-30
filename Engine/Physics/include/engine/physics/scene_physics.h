@@ -110,6 +110,8 @@ struct RaycastFilter {
 	std::uint64_t mask = ~std::uint64_t{0};
 	// This entity's body is skipped, for example the shooter; for an instance set, all of its pieces.
 	EntityId ignore = 0;
+	// And these entities' (Milestone 14: a chair that will be elsewhere by then).
+	std::span<const EntityId> beside;
 };
 
 struct RaycastHit {
@@ -133,6 +135,9 @@ inline constexpr std::uint64_t ragdoll_category = std::uint64_t{1} << 62;
 inline constexpr std::uint64_t debris_category = std::uint64_t{1} << 63;
 inline constexpr std::size_t max_ragdolls = 64;
 inline constexpr std::size_t max_debris = 64;
+// How far a character may be inside something and still fit there, in m (Milestone 14): one that stands rests up to
+// Box3D's linear slop (5 mm) inside the ground.
+inline constexpr float fit_tolerance = 0.01f;
 // Debris asleep this long, in seconds of simulation, is removed.
 inline constexpr double debris_sleep_seconds = 2.0;
 
@@ -345,12 +350,38 @@ public:
 	// Marks an entity's body as a character's: its colliders stop touching dynamic bodies (ColliderDesc::ignore_dynamic),
 	// so only its mover pushes them. The body is rebuilt at the next sync; the mark stays until it is cleared.
 	void set_character(EntityId entity, bool character);
+	// Leaves an entity's body and colliders out of the world (Milestone 14, slice 3a: a thing somebody carries), or has them
+	// built again by the next sync, where the scene has the entity then. The scene's components stay as they are; the mark stays
+	// until it is taken back or the entity is gone. An instance set stays.
+	void leave_out(EntityId entity, bool out);
 	// The entity's first solid (not sensor) capsule collider as a mover, with world scale and the body's rotation,
 	// relative to its body's origin. Empty without a built body or such a capsule.
 	[[nodiscard]] std::optional<MoverCapsule> character_capsule(EntityId entity) const;
 	// PhysicsWorld::collide_mover and cast_mover, skipping filter.ignore's body.
 	std::size_t collide_mover(Vec3 origin, const MoverCapsule& capsule, const RaycastFilter& filter, std::span<MoverPlane> out) const;
 	[[nodiscard]] float cast_mover(Vec3 origin, const MoverCapsule& capsule, Vec3 translation, const RaycastFilter& filter = {}) const;
+	// Whether the entity's capsule (character_capsule) has room with its body's origin at `origin` (Milestone 14): nothing
+	// solid but its own body, ragdolls and debris is more than fit_tolerance inside it. False without such a capsule, and
+	// for an origin that is not finite. A model's Mesh collider is its surface alone, so inside a closed one there is room.
+	// What was moved in `scene` since the last sync counts twice, where its body still is and where the scene has it now,
+	// so a door moved in this tick is in the way at both places. Bodies made, scaled or given other colliders since, and
+	// instance sets moved since, count only as the last sync left them.
+	// `beside`: entities whose bodies are looked past, such as the door the character goes through with.
+	[[nodiscard]] bool character_fits(const Scene& scene, EntityId entity, Vec3 origin, std::span<const EntityId> beside = {}) const;
+	// The same question for a box, whose middle and turn are `box`: nothing solid in it but the bodies of `beside` and debris.
+	// Without the tolerance: what stands beside or under it must be beside or under it (Milestone 14, slice 2c).
+	[[nodiscard]] bool box_free(const Scene& scene, const Pose& box, Vec3 half_extents, std::span<const EntityId> beside = {}) const;
+	// How deep an entity's solid colliders would have a character's capsule in them, with the entity at `world` and the
+	// character where its body is, to about half a millimetre: 0 up to a millimetre, and without a body or a capsule.
+	[[nodiscard]] float depth_in(EntityId entity, const WorldTransform& world, EntityId character) const;
+	// What a capsule from `a` to `b` is in, by entity, and how deep to about half a millimetre: from a millimetre up to `radius`, which
+	// also stands for more, as the capsule's own middle line is in it then. Things are where the scene has them, which a part
+	// that moves is a tick before its body (Milestone 14, slice 5b).
+	struct InSolid {
+		EntityId entity = 0;
+		float depth = 0;
+	};
+	[[nodiscard]] std::vector<InSolid> capsule_in(const Scene& scene, Vec3 a, Vec3 b, float radius, const RaycastFilter& filter = {}) const;
 	// Every piece of the instance sets that collides, by set in ID order and by index: what the built-in horde walks round.
 	[[nodiscard]] std::vector<InstanceBounds> instance_bounds() const;
 	// From above, the solid colliders as built that no force moves: box, hull and mesh colliders of entities without a

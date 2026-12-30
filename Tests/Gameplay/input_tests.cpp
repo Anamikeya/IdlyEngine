@@ -139,7 +139,7 @@ ENGINE_TEST(the_default_bindings_give_the_shooters_fixed_actions)
 		{code::d, Action::MoveRight}, {code::space, Action::Jump}, {code::left_shift, Action::Sprint}, {code::mouse_left, Action::Fire},
 		{code::r, Action::Reload}, {code::e, Action::Interact}, {code::q, Action::Shoulder}};
 	auto map = InputMap::shooter_defaults();
-	ENGINE_CHECK((map.device_codes() == std::vector<int>{code::space, 'A', 'D', 'E', 'Q', 'R', 'S', 'W', code::left_shift, code::mouse_left}));
+	ENGINE_CHECK((map.device_codes() == std::vector<int>{code::space, 'A', 'D', 'E', 'G', 'Q', 'R', 'S', 'W', 258, code::left_shift, code::mouse_left}));
 	for (const auto& [device, expected] : old) {
 		map.set(device, true);
 		const auto down = map.take();
@@ -471,4 +471,44 @@ ENGINE_TEST(a_thumb_resting_on_the_stick_takes_the_screen_back_when_it_pushes)
 	frame = map.take();
 	ENGINE_CHECK(map.device() == InputMap::Device::Screen && !frame.gamepad);
 	ENGINE_CHECK_NEAR(frame.forward(), 0.9, 1e-6);
+}
+
+// Milestone 14, slice 2d: the keys for things to use, a press that somebody else had, and two actions on one key.
+ENGINE_TEST(things_are_used_with_e_and_tab_or_y_and_the_left_bumper)
+{
+	auto map = InputMap::shooter_defaults();
+	map.set(69, true);
+	map.set(258, true);
+	auto frame = map.take();
+	ENGINE_CHECK(frame.went_down("Interact").value_or(false) && frame.went_down("InteractNext").value_or(false));
+	ENGINE_CHECK(frame.pressed[std::size_t(Action::Interact)]);
+	frame.take_out("Interact");
+	ENGINE_CHECK(!frame.went_down("Interact").value_or(true) && !frame.down("Interact").value_or(true));
+	ENGINE_CHECK(!frame.pressed[std::size_t(Action::Interact)] && !frame.held[std::size_t(Action::Interact)]);
+	ENGINE_CHECK(frame.went_down("InteractNext").value_or(false)); // Only the one named.
+	frame.take_out("Nothing of the kind");
+	auto with_pad = InputMap::shooter_defaults();
+	auto p = pad();
+	p.buttons[3] = p.buttons[4] = true;
+	with_pad.set_gamepad(p);
+	frame = with_pad.take();
+	ENGINE_CHECK(frame.went_down("Interact").value_or(false) && frame.went_down("InteractNext").value_or(false));
+	ENGINE_CHECK(interaction_input_problems(InputBindings::shooter_defaults()).empty());
+}
+
+ENGINE_TEST(two_actions_on_one_key_are_reported_for_a_game_with_things_to_use)
+{
+	const std::string good = "input_action \"Interact\" key:E pad:Y\ninput_action \"InteractNext\" key:Tab pad:LeftBumper\n";
+	const auto problems = [&](const std::string& lines) { return interaction_input_problems(parse_ok(lines).input); };
+	ENGINE_CHECK(problems(good + "input_action \"Jump\" key:Space pad:A\ninput_axis \"move_y\" keys:S,W pad:LeftY-\n").empty());
+	const auto both = problems(good + "input_action \"Reload\" key:R pad:Y\n");
+	ENGINE_REQUIRE(both.size() == 1);
+	ENGINE_CHECK_EQ(both[0], std::string("Input: \"Interact\" and \"Reload\" are both on pad:Y, so one press does both"));
+	ENGINE_CHECK_EQ(problems(good + "input_action \"A\" key:Q\ninput_action \"B\" key:Q pad:Y\n").size(), std::size_t{2});
+	// Walking on a key of the list counts; walking that is an action too does not.
+	ENGINE_CHECK_EQ(problems(good + "input_axis \"lean\" keys:Q,E\n").size(), std::size_t{1});
+	ENGINE_CHECK(problems(good + "input_action \"MoveForward\" key:W\ninput_axis \"move_y\" keys:S,W\n").empty());
+	const auto none = problems("input_action \"Jump\" key:Space\n");
+	ENGINE_REQUIRE(none.size() == 2);
+	ENGINE_CHECK(contains(none[0], "input_action \"Interact\" key:E pad:Y") && contains(none[1], "\"InteractNext\" key:Tab pad:LeftBumper"));
 }

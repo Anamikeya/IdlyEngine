@@ -1,0 +1,192 @@
+# One round through everything in the house, as somebody played it: the keys and the mouse, tick by tick, and after each step what
+# must then be true. It was recorded, not written: after moving furniture record it anew (README.md, "Tests").
+
+test "One round through everything, by the keys and the mouse"
+# The door, from the garden
+tick 6: press Interact
+tick 291: expect object "door" door is "open"
+# In, to behind the chair: it is pulled out, and they sit
+tick 292-339: axis move_x -1 move_y 1
+tick 340-350: axis move_x -1 move_y 0
+tick 351-353: axis move_x 1 move_y 1
+tick 354-366: axis move_x 1 move_y 0
+tick 367-397: axis move_x 1 move_y 1
+tick 398-404: axis move_x 1 move_y 0
+tick 405-409: axis move_x 1 move_y 1
+tick 410-415: axis move_x 1 move_y 0
+tick 416-417: axis move_x 1 move_y 1
+tick 418-419: axis move_x 1 move_y 0
+tick 420-439: axis move_x 0 move_y 1
+tick 440-445: axis move_x 1 move_y 1
+tick 446-451: axis move_x 0 move_y 1
+tick 452-463: look 27.27272727272727 0
+tick 464-464: look 25.926140624299773 0
+tick 465-465: look 20.033835936958901 0
+tick 466-466: look 15.480691405831891 0
+tick 467-467: look 11.962352449961012 0
+tick 468-468: look 9.2436359840607789 0
+tick 469-469: look 7.1428096240469481 0
+tick 470-470: look 5.5194438003999151 0
+tick 471-471: look 4.265024754854478 0
+tick 472-472: look 3.295700946933009 0
+tick 482: expect actor target is "chair"
+tick 483: press Interact
+tick 911: expect actor posture is sitting
+tick 911: expect object "chair" spot is near
+# The folder, from the table before them
+tick 912-912: look 6.7256776656341763 0
+tick 913-913: look 5.1971145598082265 0
+tick 914-914: look 4.0159521598518122 0
+tick 915-915: look 3.1032357598854907 0
+tick 936: press Interact
+tick 1026: expect object "folder" held is yes
+# Read, both pages
+tick 1027: press InteractNext
+tick 1033: press Interact
+tick 1123: expect object "folder" pages is open
+tick 1124: press Interact
+tick 1185: press Interact
+tick 1245: expect object "folder" pages is shut
+tick 1245: expect object "drawer" lock is unlocked
+# Back on the table, and up
+tick 1246: press PutDown
+tick 1356: expect object "folder" held is no
+tick 1356: expect object "folder" place is "table top"
+tick 1357: press InteractNext
+tick 1363: press Interact
+tick 1514: expect actor posture is standing
+# The folder again, standing: it lies too far from here, so they go round the table for it. With it to the chest
+tick 1515-1519: look 27.27272727272727 0
+tick 1520-1520: look 24.007796924064341 0
+tick 1521-1521: look 18.551479441322449 0
+tick 1522-1522: look 14.335234113749161 0
+tick 1523-1523: look 11.077226360624353 0
+tick 1524-1524: look 8.5596749150279194 0
+tick 1525-1525: look 6.6142942525215593 0
+tick 1526-1526: look 5.111045558766655 0
+tick 1527-1527: look 3.9494442954105939 0
+tick 1528-1528: look 3.0518433191809273 0
+tick 1539: press Interact
+tick 1765: expect object "folder" held is yes
+tick 1766-1879: axis move_x 1 move_y 0
+tick 1880-1899: axis move_x 1 move_y 1
+tick 1900-1939: axis move_x 0 move_y 1
+tick 1940-1942: axis move_x 1 move_y 1
+tick 1943-1944: axis move_x 0 move_y 1
+tick 1945-1945: axis move_x 1 move_y 1
+tick 1946-1946: axis move_x 0 move_y 1
+tick 1947-1948: axis move_x 1 move_y 1
+tick 1949-1950: axis move_x 0 move_y 1
+tick 1951-1953: axis move_x 1 move_y 1
+tick 1954-1956: axis move_x 0 move_y 1
+tick 1957-1959: axis move_x 1 move_y 1
+tick 1960-1961: axis move_x 0 move_y 1
+tick 1962-1964: axis move_x 1 move_y 1
+tick 1965-1969: axis move_x 0 move_y 1
+tick 1970-1971: axis move_x 1 move_y 1
+tick 1972-1972: axis move_x 1 move_y 0
+tick 1973-1982: axis move_x 0 move_y -1
+tick 1983-2006: axis move_x 1 move_y -1
+tick 2007-2030: axis move_x 1 move_y 0
+tick 2031-2040: axis move_x 1 move_y -1
+tick 2041-2046: axis move_x 1 move_y 0
+tick 2047-2047: axis move_x 0 move_y -1
+tick 2048-2053: look -27.27272727272727 0
+tick 2054-2054: look -21.498106036350013 0
+tick 2055-2055: look -16.612172846270468 0
+tick 2056-2056: look -12.836679017572623 0
+tick 2057-2057: look -9.9192519681242945 0
+tick 2058-2058: look -7.6648765208233112 0
+tick 2059-2059: look -5.9228591297271 0
+tick 2060-2060: look -4.5767547820618759 0
+tick 2061-2061: look -3.5365832406841364 0
+tick 2062-2062: look -2.7328143223468437 0
+tick 2072: expect actor target is "drawer"
+tick 2073: press Interact
+tick 2215: expect object "drawer" drawer is "open"
+# Into the drawer, and shut
+tick 2216: press PutDown
+tick 2359: expect object "folder" place is "drawer inside"
+tick 2370: press InteractNext
+tick 2376: press Interact
+tick 2498: expect object "drawer" drawer is "closed"
+# The lamp
+tick 2499-2530: axis move_x -1 move_y 0
+tick 2531-2564: axis move_x -1 move_y 1
+tick 2565-2569: axis move_x -1 move_y 0
+tick 2570-2578: axis move_x -1 move_y 1
+tick 2579-2581: axis move_x -1 move_y 0
+tick 2582-2583: axis move_x -1 move_y 1
+tick 2584-2586: axis move_x -1 move_y 0
+tick 2587-2588: axis move_x -1 move_y 1
+tick 2589-2594: axis move_x -1 move_y 0
+tick 2595-2595: axis move_x -1 move_y 1
+tick 2596-2596: axis move_x 0 move_y 1
+tick 2597-2598: axis move_x -1 move_y 0
+tick 2599-2655: axis move_x -1 move_y 1
+tick 2656-2661: axis move_x -1 move_y 0
+tick 2662-2676: axis move_x -1 move_y 1
+tick 2677-2680: axis move_x -1 move_y 0
+tick 2681-2683: axis move_x -1 move_y 1
+tick 2684-2686: axis move_x -1 move_y 0
+tick 2687-2688: axis move_x -1 move_y 1
+tick 2689-2693: axis move_x -1 move_y 0
+tick 2694-2694: axis move_x -1 move_y 1
+tick 2695-2695: axis move_x -1 move_y 0
+tick 2696-2696: axis move_x -1 move_y 1
+tick 2698-2713: axis move_x -1 move_y 1
+tick 2714-2717: axis move_x 0 move_y 1
+tick 2718-2722: axis move_x -1 move_y 1
+tick 2723-2727: axis move_x 0 move_y 1
+tick 2728-2729: look 27.27272727272727 0
+tick 2730-2730: look 25.205393618493076 0
+tick 2731-2731: look 20.067101035709491 0
+tick 2732-2732: look 15.978529750989768 0
+tick 2733-2733: look 12.691545324402068 0
+tick 2734-2734: look 10.016776701279257 0
+tick 2735-2735: look 7.8106295787075437 0
+tick 2736-2736: look 6.0354864926376619 0
+tick 2737-2737: look 4.6637850170381645 0
+tick 2738-2738: look 3.6038338768021969 0
+tick 2739-2739: look 2.7847807229835535 0
+tick 2749: expect actor target is "switch"
+tick 2750: press Interact
+tick 2932: expect object "switch" light is "off"
+tick 2932: expect object "lamp" light is "off"
+# On the table, and down again
+tick 2933-2957: axis move_x -1 move_y 0
+tick 2958-2960: axis move_x -1 move_y -1
+tick 2961-2969: axis move_x 0 move_y -1
+tick 2970-2978: axis move_x 1 move_y 0
+tick 2979-2985: axis move_x 0 move_y 1
+tick 2986-3001: look -27.27272727272727 0
+tick 3002-3002: look -22.493997646381157 0
+tick 3003-3003: look -17.381725454021794 0
+tick 3004-3004: look -13.431333305380477 0
+tick 3005-3005: look -10.378757554157605 0
+tick 3006-3006: look -8.0199490191217908 0
+tick 3007-3007: look -6.1972333329577518 0
+tick 3008-3008: look -4.7887712118310173 0
+tick 3009-3009: look -3.7004141182330752 0
+tick 3010-3010: look -2.8594109095437097 0
+tick 3020: expect actor target is "edge_right"
+tick 3021: press Interact
+tick 3185: expect actor posture is sitting
+tick 3276: press Interact
+tick 3389: expect actor posture is standing
+# Out, through the door
+tick 3390-3400: axis move_x 0 move_y -1
+tick 3401-3443: axis move_x 1 move_y -1
+tick 3444-3452: axis move_x 0 move_y -1
+tick 3453-3463: axis move_x 1 move_y -1
+tick 3464-3472: axis move_x 0 move_y -1
+tick 3473-3491: axis move_x -1 move_y 1
+tick 3492-3495: axis move_x 0 move_y 1
+tick 3496-3500: axis move_x -1 move_y 0
+tick 3501-3593: axis move_x -1 move_y 1
+tick 3594-3605: axis move_x -1 move_y 0
+tick 3606-3612: axis move_x -1 move_y 1
+tick 3613-3619: axis move_x -1 move_y 0
+tick 3619: expect "Player" x above 4
+tick 3619: expect object "door" door is "open"
+tick 3619: expect no error

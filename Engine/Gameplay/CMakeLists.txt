@@ -17,14 +17,24 @@ add_library(engine_gameplay STATIC
 	include/engine/gameplay/character_mover.h
 	include/engine/gameplay/third_person_camera.h
 	include/engine/gameplay/touch_controls.h
+	include/engine/gameplay/interactions.h
+	include/engine/gameplay/interaction_choice.h
+	include/engine/gameplay/object_use.h
 	src/input.cpp
 	src/game.cpp
 	src/character_mover.cpp
 	src/third_person_camera.cpp
 	src/touch_controls.cpp
+	src/interaction_way.h
+	src/interaction_way.cpp
+	src/interaction_parts.h
+	src/interaction_parts.cpp
+	src/interactions.cpp
+	src/interaction_choice.cpp
+	src/object_use.cpp
 )
 add_library(engine::gameplay ALIAS engine_gameplay)
 target_include_directories(engine_gameplay PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(engine_gameplay PUBLIC engine::physics_scene engine::horde engine::touch)
+target_link_libraries(engine_gameplay PUBLIC engine::physics_scene engine::horde engine::touch engine::assets)
 gameengine_target_defaults(engine_gameplay)
 set_target_properties(engine_gameplay PROPERTIES FOLDER "Engine")

@@ -1,0 +1,38 @@
+ENGINE_OBJECT 1
+name "Chair"                                # authored pushed in, its front to the table
+state spot tucked out near                   # near: drawn up to the table with somebody on it
+pose self spot tucked at 0 0 0
+pose self spot out at 0 0 -0.60 time 0.97
+pose self spot near at 0 0 -0.205 time 0.7
+point back at 0.08 0 -0.735 yaw 0            # behind it, to pull or push
+point rail at 0 0.86 -0.205 rot -25 180 0
+point left at 0.62 0 0.235 yaw 0             # beside the seat's front, to step in between chair and table
+point right at -0.62 0 0.235 yaw 0
+point seat at 0 0 0.235 yaw 0                # to be held: the clip's hips are so far behind the feet
+point eye at 0 1.30 0.115                    # first person, while seated
+point focus at 0 0.80 -0.205                 # what is looked at, and where the list is: its back
+
+action sit "Sit down"
+  kind stay
+  first pull
+  stand left right
+  hold seat
+  posture sitting
+  enter "Sitting_Enter"
+  set spot near at 1.0
+  loop "Sitting_Idle_Loop"
+  after spot out
+  leave "Sitting_Exit"
+  exit left right
+action pull "Pull the chair out"
+  when spot tucked
+  stand back
+  enter reach
+  hand any rail
+  set spot out at touch
+action push "Push the chair in"
+  when spot out
+  stand back
+  enter reach
+  hand any rail
+  set spot tucked at touch

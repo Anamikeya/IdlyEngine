@@ -271,6 +271,65 @@ ENGINE_TEST(paste_keeps_components_and_refuses_anything_else) {
 	s.select(0);
 	ENGINE_CHECK(!s.copy_selection());
 }
+// Milestone 14: a key is one entity's, so a pasted interactive object takes the next free one when its own is taken.
+ENGINE_TEST(pasted_interactive_objects_get_keys_of_their_own) {
+	EditorSession s;
+	const auto parent = make(s, "Desk", {});
+	const auto child = make(s, "Drawer", {}, parent);
+	const auto key_of = [&](EntityId id) { return s.scene().inspect(id)->components.interact->key; };
+	ENGINE_REQUIRE(s.execute(commands::SetInteract{parent, InteractComponent{{5, "desk.object"}, "desk", {}, {}}}));
+	ENGINE_REQUIRE(s.execute(commands::SetInteract{child, InteractComponent{{5, "drawer.object"}, "drawer", {}, {{"lock", "desk", "lock"}}}}));
+	s.select(parent);
+	const auto text = s.copy_selection();
+	ENGINE_REQUIRE(text);
+	ENGINE_REQUIRE(s.paste(text.value()));
+	ENGINE_CHECK_EQ(key_of(s.selection()), std::string("desk_2"));
+	const auto drawer = s.scene().find_by_key("drawer_2");
+	ENGINE_REQUIRE(drawer != 0);
+	const auto links = s.scene().inspect(drawer)->components.interact->links;
+	ENGINE_CHECK((links == std::vector<ObjectLink>{{"lock", "desk_2", "lock"}}));
+	ENGINE_REQUIRE(s.paste(text.value()));
+	ENGINE_CHECK_EQ(key_of(s.selection()), std::string("desk_3"));
+	// Cut and pasted, or pasted into another scene, it keeps its own.
+	ENGINE_REQUIRE(s.undo() && s.undo());
+	ENGINE_REQUIRE(s.execute(commands::DeleteEntity{parent}));
+	ENGINE_REQUIRE(s.paste(text.value()));
+	ENGINE_CHECK_EQ(key_of(s.selection()), std::string("desk"));
+	ENGINE_CHECK(s.scene().find_by_key("drawer") != 0);
+}
+// A switch and its lamp copied together: the new switch works the new lamp, however they are selected.
+ENGINE_TEST(objects_duplicated_together_follow_each_others_copies) {
+	EditorSession s;
+	const auto wall = make(s, "Wall");
+	const auto plug = make(s, "Switch", {}, wall);
+	const auto lamp = make(s, "Lamp");
+	const auto bulb = make(s, "Bulb", {}, lamp);
+	const auto clock = make(s, "Clock");
+	const auto object = [&](EntityId id, const char* key, std::vector<ObjectLink> links) {
+		ENGINE_REQUIRE(s.execute(commands::SetInteract{id, InteractComponent{{5, "thing.object"}, key, {}, std::move(links)}}));
+	};
+	object(clock, "clock", {});
+	object(plug, "switch", {});
+	object(lamp, "lamp", {{"on", "switch", "on"}});
+	object(bulb, "bulb", {{"on", "lamp", "on"}, {"late", "clock", "late"}});
+	const auto before = s.scene().size();
+	const auto links_of = [&](const char* key) {
+		const auto id = s.scene().find_by_key(key);
+		ENGINE_REQUIRE(id != 0);
+		return s.scene().inspect(id)->components.interact->links;
+	};
+	const std::vector<EntityId> lamp_first{lamp, wall}, wall_first{wall, lamp};
+	for (const auto& order : {lamp_first, wall_first}) {
+		s.selection_set().set(std::span<const EntityId>(order));
+		ENGINE_REQUIRE(s.duplicate_selection());
+		ENGINE_CHECK((links_of("lamp_2") == std::vector<ObjectLink>{{"on", "switch_2", "on"}}));
+		ENGINE_CHECK((links_of("bulb_2") == std::vector<ObjectLink>{{"on", "lamp_2", "on"}, {"late", "clock", "late"}}));
+		ENGINE_CHECK((links_of("lamp") == std::vector<ObjectLink>{{"on", "switch", "on"}}));
+		ENGINE_REQUIRE(s.undo()); // One step.
+		ENGINE_CHECK_EQ(s.scene().size(), before);
+		ENGINE_CHECK_EQ(s.scene().find_by_key("lamp_2"), EntityId{0});
+	}
+}
 ENGINE_TEST(pasting_a_parent_filed_under_a_higher_id_still_works) {
 	EditorSession s;
 	const auto child = make(s, "Child");

@@ -1,3 +1,4 @@
+#include "engine/assets/block_texture.h"
 #include "engine/assets/importers.h"
 
 #include <algorithm>
@@ -554,6 +555,16 @@ Result<TextureData> import_ppm(std::span<const std::uint8_t> bytes, const Import
 	return texture;
 }
 
+Result<TextureData> import_image_file(std::string_view name, std::span<const std::uint8_t> bytes, const ImportSettings& settings, const ImportLimits& limits)
+{
+	const auto is = [&](std::string_view extension) {
+		return name.size() >= extension.size() &&
+			std::equal(extension.begin(), extension.end(), name.end() - static_cast<std::ptrdiff_t>(extension.size()),
+				[](char wanted, char c) { return wanted == (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c); });
+	};
+	return is(".ppm") ? import_ppm(bytes, settings, limits) : is(".tga") ? import_tga(bytes, settings, limits) : import_image(bytes, settings, limits);
+}
+
 namespace {
 
 std::vector<std::string> line_tokens(std::string_view line, bool& valid);
@@ -618,6 +629,9 @@ Result<MetaFile> parse_meta(std::string_view text)
 	bool has_lod_count = false;
 	bool has_lod_ratio = false;
 	bool has_lod_error = false;
+	bool has_compress = false;
+	bool has_compress_normals = false;
+	bool has_max_size = false;
 	std::size_t line_number = 0;
 	std::string_view rest = text;
 	while (!rest.empty()) {
@@ -694,6 +708,28 @@ Result<MetaFile> parse_meta(std::string_view text)
 				return parse_error(line_number, "lod.error must be above 0 and at most 1 and appear once");
 			}
 			meta.settings.lod_error = error;
+		} else if (key == "texture.compress" || key == "texture.compress_normals") {
+			const bool normals = key != "texture.compress";
+			std::optional<TextureCompress> compress;
+			for (const TextureCompress c : {TextureCompress::Auto, TextureCompress::High, TextureCompress::Small, TextureCompress::Off}) {
+				if (value == to_string(c)) {
+					compress = c;
+				}
+			}
+			if (!once(normals ? has_compress_normals : has_compress) || !compress) {
+				return parse_error(line_number, std::string(key) + " must be auto, high, small or off and appear once");
+			}
+			if (normals) {
+				meta.settings.texture_compress_normals = compress;
+			} else {
+				meta.settings.texture_compress = *compress;
+			}
+		} else if (key == "texture.max_size") {
+			long long size = 0;
+			if (!once(has_max_size) || !parse_int(value, size) || size < 1 || size > static_cast<long long>(max_block_texture_side)) {
+				return parse_error(line_number, "texture.max_size must be 1 to " + std::to_string(max_block_texture_side) + " and appear once");
+			}
+			meta.settings.texture_max_size = static_cast<std::uint32_t>(size);
 		} else {
 			return parse_error(line_number, "unknown key '" + std::string(key) + "'");
 		}
@@ -734,6 +770,15 @@ std::string write_meta(const MetaFile& meta)
 	if (meta.settings.lod_error != defaults.lod_error) {
 		out += "lod.error = " + shortest(meta.settings.lod_error) + "\n";
 	}
+	if (meta.settings.texture_compress != defaults.texture_compress) {
+		out += std::string("texture.compress = ") + to_string(meta.settings.texture_compress) + "\n";
+	}
+	if (meta.settings.texture_compress_normals) {
+		out += std::string("texture.compress_normals = ") + to_string(*meta.settings.texture_compress_normals) + "\n";
+	}
+	if (meta.settings.texture_max_size != defaults.texture_max_size) {
+		out += "texture.max_size = " + std::to_string(meta.settings.texture_max_size) + "\n";
+	}
 	for (const ClipEvent& event : meta.events) {
 		out += "event = " + shortest(event.time) + " " + event.name + " \"";
 		for (const char c : event.clip) {
@@ -745,6 +790,21 @@ std::string write_meta(const MetaFile& meta)
 		out += "\"\n";
 	}
 	return out;
+}
+
+const char* to_string(TextureCompress compress) noexcept
+{
+	switch (compress) {
+	case TextureCompress::High:
+		return "high";
+	case TextureCompress::Small:
+		return "small";
+	case TextureCompress::Off:
+		return "off";
+	case TextureCompress::Auto:
+		break;
+	}
+	return "auto";
 }
 
 std::string to_string(AssetId id)
@@ -810,6 +870,8 @@ const char* to_string(AssetType type) noexcept
 		return "script";
 	case AssetType::AnimGraph:
 		return "animgraph";
+	case AssetType::Object:
+		return "object";
 	}
 	return "unknown";
 }
@@ -842,6 +904,9 @@ AssetType asset_type_for(std::string_view path) noexcept
 	}
 	if (iequals(ext, "animgraph")) {
 		return AssetType::AnimGraph;
+	}
+	if (iequals(ext, "object")) {
+		return AssetType::Object;
 	}
 	return AssetType::Unknown;
 }

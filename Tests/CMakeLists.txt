@@ -43,6 +43,13 @@ if(TARGET engine::gameplay)
 		LABELS gameplay physics integration
 		SOURCES Gameplay/character_mover_tests.cpp
 		LIBRARIES engine::gameplay)
+	# Milestone 14, slice 2b: what characters do with things, step by step, and whatever interrupts it.
+	gameengine_add_test_executable(interaction_tests
+		LABELS gameplay physics integration
+		SOURCES Gameplay/interaction_tests.cpp Gameplay/interaction_choice_tests.cpp Gameplay/interaction_hands_tests.cpp Gameplay/interaction_memory_tests.cpp Gameplay/interaction_event_tests.cpp Gameplay/interaction_reload_tests.cpp
+		LIBRARIES engine::gameplay
+		SERIAL_CASES three_hundred_things_cost_less_than_a_fifth_of_a_millisecond_a_tick choosing_among_three_hundred_things_costs_less_than_a_fifth_of_a_millisecond
+			no_room_for_what_is_held_costs_less_than_a_fifth_of_a_millisecond_a_tick)
 	# Milestone 10, slice 6: game-defined input (Game.project bindings, devices to actions and axes, a synthetic gamepad).
 	if(TARGET engine::runtime)
 		gameengine_add_test_executable(input_tests
@@ -69,9 +76,11 @@ endif()
 if(TARGET engine::animation)
 	gameengine_add_test_executable(animation_tests
 		LABELS animation unit
-		SOURCES Animation/ozz_smoke_tests.cpp Animation/animation_tests.cpp
+		SOURCES Animation/ozz_smoke_tests.cpp Animation/animation_tests.cpp Animation/action_layer_tests.cpp
 		LIBRARIES gameengine::ozz engine::animation)
-	target_compile_definitions(animation_tests PRIVATE "GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
+	set(GAMEENGINE_TEST_MANNEQUIN "${PROJECT_SOURCE_DIR}/Templates/ThirdPerson/Project/Assets/models/Mannequin.glb")
+	target_compile_definitions(animation_tests PRIVATE "GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\""
+		"GAMEENGINE_TEST_MANNEQUIN=\"${GAMEENGINE_TEST_MANNEQUIN}\"")
 endif()
 
 # Lua and sol2 as the engine builds them, and Engine/Scripting on them.
@@ -92,7 +101,7 @@ if(TARGET engine::scripting)
 		gameengine_add_test_executable(script_stub_tests
 			LABELS scripting unit
 			SOURCES Scripting/script_stub_tests.cpp
-			LIBRARIES engine::scripting engine::script_check)
+			LIBRARIES engine::scripting engine::script_check engine::guide)
 		target_compile_definitions(script_stub_tests PRIVATE "GAMEENGINE_TEST_LUA_STUBS=\"${CMAKE_SOURCE_DIR}/docs/lua/engine.lua\""
 			"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 		# The script checker (Milestone 13), against Lua's own compiler: reads the source tree and, where it is there, the
@@ -120,8 +129,8 @@ endif()
 if(TARGET engine::script_world)
 	gameengine_add_test_executable(script_world_tests
 		LABELS scripting gameplay integration
-		SOURCES Scripting/script_world_tests.cpp
-		LIBRARIES engine::script_world)
+		SOURCES Scripting/script_world_tests.cpp Scripting/script_interaction_tests.cpp
+		LIBRARIES engine::script_world engine::script_debug)
 	# The script debugger (Milestone 13): the runtime alone, and a running world.
 	gameengine_add_test_executable(script_debug_tests
 		LABELS scripting gameplay integration
@@ -151,18 +160,49 @@ if(TARGET engine::runtime)
 		LABELS runtime integration
 		SOURCES Runtime/runtime_tests.cpp Runtime/vertex_animation_tests.cpp Runtime/interpolation_tests.cpp Runtime/graph_feed_tests.cpp
 		LIBRARIES engine::runtime)
-	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	target_compile_definitions(runtime_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"" "GAMEENGINE_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+endif()
+# What tests decode compressed textures with (Milestone 14, slice 6a): the Android Open Source Project's ASTC decoder, one file
+# in Filament's checkout. No program that is shipped links it.
+if(TARGET engine::package)
+	set(_astc_decoder "${GAMEENGINE_RESOURCES_DIR}/filament/third_party/basisu/encoder/3rdparty")
+	add_library(gameengine_texture_decoder STATIC "${_astc_decoder}/android_astc_decomp.cpp")
+	target_include_directories(gameengine_texture_decoder SYSTEM PUBLIC "${_astc_decoder}")
+	target_compile_options(gameengine_texture_decoder PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+	set_target_properties(gameengine_texture_decoder PROPERTIES FOLDER "ThirdParty")
 endif()
 # Cooking and packaging a game (Milestone 7). The package folder's tests use the player kit the build puts beside them.
 if(TARGET engine::package)
 	gameengine_add_test_executable(package_tests
 		LABELS package integration
-		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp
-		LIBRARIES engine::package engine::runtime)
-	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		SOURCES Package/package_tests.cpp Package/package_folder_tests.cpp Package/texture_cook_tests.cpp
+		SERIAL_CASES stopping_does_not_wait_for_a_picture_to_be_done
+		LIBRARIES engine::package engine::runtime engine::remote gameengine_texture_decoder)
+	target_compile_definitions(package_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
+		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"")
 	if(TARGET player_kit)
 		add_dependencies(package_tests player_kit)
 		target_compile_definitions(package_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+	endif()
+	if(TARGET gameengine_texture_encoders)
+		target_compile_definitions(package_tests PRIVATE GAMEENGINE_TEST_HAS_TEXTURE_ENCODERS=1)
+		if(NOT CMAKE_CROSSCOMPILING)
+			# The programs that must not hold an encoder.
+			set(_players "")
+			foreach(program engine_player dead_signal)
+				if(TARGET ${program})
+					string(APPEND _players "\"$<TARGET_FILE:${program}>\",")
+					add_dependencies(package_tests ${program})
+				endif()
+			endforeach()
+			target_compile_definitions(package_tests PRIVATE "GAMEENGINE_TEST_THIS_PROGRAM=\"$<TARGET_FILE:package_tests>\""
+				"GAMEENGINE_TEST_PLAYERS=${_players}")
+		endif()
+		# What compressing costs and what it does to pictures: a tool that prints, not a test.
+		add_executable(texture_cook_report Performance/texture_cook_report.cpp)
+		target_link_libraries(texture_cook_report PRIVATE engine::package engine::runtime gameengine_texture_decoder)
+		gameengine_target_defaults(texture_cook_report)
+		set_target_properties(texture_cook_report PROPERTIES FOLDER "Tests")
 	endif()
 endif()
 # The standalone player without its window (Milestone 7): its settings, its log, packs, and the screens and run.
@@ -193,6 +233,48 @@ if(TARGET engine_player_core)
 		# another compiler and C library may round physics and trigonometry differently in the last digit.
 		target_compile_definitions(headless_tests PRIVATE "GAMEENGINE_REFERENCE_JSON_DIR=\"${CMAKE_SOURCE_DIR}/docs/evidence/m12-baseline/reference_json\"")
 	endif()
+	# Script tests (Milestone 14, slice T1): the files' format, every check and mistake, and the tests the projects ship. The
+	# package library is there to show that a pack holds none.
+	if(TARGET engine::package)
+		gameengine_add_test_executable(script_test_tests
+			LABELS player scripting integration
+			SOURCES Player/script_test_tests.cpp
+			LIBRARIES engine_player_core engine::package)
+		target_compile_definitions(script_test_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	endif()
+	if(TARGET engine_player)
+		add_test(NAME engine.player.script_test_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
+				"-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/script-test-command-line" -P "${CMAKE_CURRENT_SOURCE_DIR}/Player/script_test_command_line_test.cmake")
+		set_tests_properties(engine.player.script_test_command_line PROPERTIES TIMEOUT 120 LABELS "player;scripting;integration")
+	endif()
+	# The interaction proof against its gate (Milestone 14, slice 1c), on object files since slice 2c.
+	if(TARGET engine_player)
+		gameengine_add_test_executable(interaction_proof_tests
+			LABELS player gameplay animation integration
+			SOURCES Player/interaction_proof_tests.cpp
+			LIBRARIES engine_player_core)
+		target_compile_definitions(interaction_proof_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
+		add_dependencies(interaction_proof_tests interaction_proof_project)
+	endif()
+	# How interactions look, on the proof's room and mannequin with object files (Milestone 14, slice 2b).
+	if(TARGET engine_player)
+		gameengine_add_test_executable(interaction_figure_tests
+			LABELS player gameplay animation integration
+			SOURCES Player/interaction_figure_tests.cpp
+			LIBRARIES engine_player_core
+			SERIAL_CASES what_two_figures_cost)
+		target_compile_definitions(interaction_figure_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+			"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+		add_dependencies(interaction_figure_tests interaction_proof_project)
+		foreach(program headless_tests script_test_tests) # They play the same room.
+			if(TARGET ${program})
+				target_compile_definitions(${program} PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+					"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+				add_dependencies(${program} interaction_proof_project)
+			endif()
+		endforeach()
+	endif()
 	# engine_player --headless from a command line: the same JSON twice, from a file and from stdout, with and without
 	# --capture (a window that is never shown), the PNG's header, and errors on stderr with a non-zero exit code.
 	if(TARGET engine_player)
@@ -201,6 +283,10 @@ if(TARGET engine_player_core)
 				"-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_input.txt" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/headless-command-line"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_command_line_test.cmake")
 		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
+		add_test(NAME engine.player.interaction_proof_command_line
+			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/interaction-proof-command-line"
+				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/interaction_proof_command_line_test.cmake")
+		set_tests_properties(engine.player.interaction_proof_command_line PROPERTIES TIMEOUT 120 LABELS "player;integration")
 	endif()
 endif()
 # JSON and PNG for programs outside the engine (Milestone 10); PNGs are decoded again with the asset importer. From slice
@@ -277,6 +363,21 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_viewport_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_viewport_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
+	# Interactive objects (Milestone 14, slice 5a), on the interaction proof's room.
+	if(TARGET interaction_proof_project)
+		gameengine_add_test_executable(editor_interaction_tests
+			TIMEOUT 300
+			LABELS editor gameplay unit
+			SOURCES Editor/editor_interaction_tests.cpp
+			LIBRARIES engine_editor_session)
+		target_compile_definitions(editor_interaction_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
+		add_dependencies(editor_interaction_tests interaction_proof_project)
+		target_include_directories(editor_interaction_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		if(TARGET engine_editor)
+			target_compile_definitions(editor_interaction_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
+			add_dependencies(editor_interaction_tests engine_editor)
+		endif()
+	endif()
 	gameengine_add_test_executable(editor_instances_tests
 		LABELS editor unit
 		SOURCES Editor/editor_instances_tests.cpp
@@ -339,13 +440,13 @@ if(TARGET engine_editor_session)
 		gameengine_add_test_executable(editor_remote_tests
 			TIMEOUT 180
 			LABELS editor integration
-			SOURCES Editor/editor_remote_tests.cpp
+			SOURCES Editor/editor_remote_tests.cpp Editor/editor_remote_interaction_tests.cpp
 			LIBRARIES engine_editor_session
 			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
-			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"")
-		add_dependencies(editor_remote_tests engine_mcp)
+			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"" "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
+		add_dependencies(editor_remote_tests engine_mcp interaction_proof_project)
 		if(TARGET engine_editor)
 			target_compile_definitions(editor_remote_tests PRIVATE "ENGINE_EDITOR_EXE=\"$<TARGET_FILE:engine_editor>\"")
 			add_dependencies(editor_remote_tests engine_editor)
@@ -369,14 +470,35 @@ if(TARGET engine_editor_session)
 		SOURCES Editor/editor_shooter_tests.cpp
 		LIBRARIES engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# project_starter_tests.cpp (Milestone 14, slice T2) runs the commands of a new project's AGENTS.md as they stand there, and
+	# engine_mcp and a hidden editor as its .mcp.json and guide start them.
 	gameengine_add_test_executable(project_template_tests
+		TIMEOUT 180
 		LABELS editor unit
-		SOURCES Editor/project_template_tests.cpp
+		SOURCES Editor/project_template_tests.cpp Editor/project_starter_tests.cpp Editor/room_template_tests.cpp
 		LIBRARIES engine_editor_session engine_play_hud)
-	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\"")
+	target_include_directories(project_template_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\""
+		"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 	if(TARGET player_kit)
 		add_dependencies(project_template_tests player_kit)
 		target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PLAYER_KIT=1)
+		if(TARGET engine_editor AND TARGET engine_mcp)
+			add_dependencies(project_template_tests engine_editor engine_mcp)
+			target_compile_definitions(project_template_tests PRIVATE GAMEENGINE_HAVE_PROGRAMS=1)
+		endif()
+	endif()
+	# Everything the MCP tool `guide` answers (Milestone 14, slice T3): its names against what exists, its examples run, through
+	# engine_mcp and a hidden editor where they are calls.
+	if(TARGET player_kit AND TARGET engine_editor AND TARGET engine_mcp)
+		gameengine_add_test_executable(agent_guide_tests
+			TIMEOUT 180
+			LABELS editor scripting unit
+			SOURCES Editor/agent_guide_tests.cpp
+			LIBRARIES engine_editor_session engine::guide)
+		target_include_directories(agent_guide_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
+		target_compile_definitions(agent_guide_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+		add_dependencies(agent_guide_tests player_kit engine_editor engine_mcp)
 	endif()
 	gameengine_add_test_executable(editor_scene_file_tests
 		LABELS editor unit
@@ -408,6 +530,11 @@ if(TARGET engine_editor_session)
 			SOURCES Integration/play_parity_tests.cpp
 			LIBRARIES engine_editor_session engine_player_core engine::package)
 		target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+		if(TARGET engine_player) # Things used in both hosts (Milestone 14, slice 2b), in the interaction proof's room.
+			target_compile_definitions(play_parity_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\""
+				"GAMEENGINE_MANNEQUIN_FILE=\"${CMAKE_SOURCE_DIR}/docs/evidence/m14-objects/Objects/mannequin.object\"")
+			add_dependencies(play_parity_tests interaction_proof_project)
+		endif()
 	endif()
 endif()
 
@@ -415,11 +542,39 @@ endif()
 if(WIN32 AND TARGET engine_desktop_renderer)
 	gameengine_add_test_executable(instanced_drawing_tests
 		LABELS renderer integration
-		SOURCES Renderer/instanced_drawing_tests.cpp
+		SOURCES Renderer/instanced_drawing_tests.cpp Renderer/packed_texture_tests.cpp
 		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
+	if(TARGET engine_play_hud) # What a phone shows when its game cannot start.
+		target_link_libraries(instanced_drawing_tests PRIVATE engine_play_hud)
+		target_compile_definitions(instanced_drawing_tests PRIVATE GAMEENGINE_TEST_HAS_PLAY_HUD=1)
+	endif()
+	if(TARGET engine::package AND TARGET gameengine_texture_encoders) # Compressed textures (Milestone 14, slice 6b).
+		target_link_libraries(instanced_drawing_tests PRIVATE engine::package engine::remote)
+		target_compile_definitions(instanced_drawing_tests PRIVATE GAMEENGINE_TEST_HAS_TEXTURE_ENCODERS=1)
+	endif()
 	target_include_directories(instanced_drawing_tests SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
 	target_compile_definitions(instanced_drawing_tests PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
 		"GAMEENGINE_TEST_MODELS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Renderer/models\"")
+	# Not a test: pictures of hands on grips and mirrored clips, for somebody to look at (Milestone 14, slice 1b).
+	if(TARGET engine::animation AND TARGET engine::remote)
+		add_executable(action_stills Renderer/action_stills.cpp)
+		target_link_libraries(action_stills PRIVATE engine_desktop_renderer engine::animation engine::remote gameengine_imgui_core)
+		target_include_directories(action_stills SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+		target_compile_definitions(action_stills PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\""
+			"GAMEENGINE_TEST_MANNEQUIN=\"${GAMEENGINE_TEST_MANNEQUIN}\"")
+		gameengine_target_defaults(action_stills)
+		set_target_properties(action_stills PROPERTIES FOLDER "Tests")
+	endif()
+	# Not a test either: pictures of the interaction proof as it plays (slice 1c).
+	if(TARGET engine_player_core)
+		add_executable(proof_stills Renderer/proof_stills.cpp)
+		target_link_libraries(proof_stills PRIVATE engine_desktop_renderer engine_player_core engine::remote gameengine_imgui_core)
+		target_include_directories(proof_stills SYSTEM PRIVATE "${ENGINE_DEPENDENCY_ROOT}/glm")
+		target_compile_definitions(proof_stills PRIVATE "GAMEENGINE_TEST_MATERIALS_DIR=\"${CMAKE_BINARY_DIR}/Engine/Editor/materials\"")
+		gameengine_target_defaults(proof_stills)
+		set_target_properties(proof_stills PROPERTIES FOLDER "Tests")
+		add_dependencies(proof_stills interaction_proof_project)
+	endif()
 endif()
 
 if(TARGET engine::online_services)
@@ -433,12 +588,19 @@ if(TARGET engine::assets)
 	gameengine_add_test_executable(asset_tests
 		LABELS assets unit
 		SOURCES Assets/asset_tests.cpp Assets/skin_tests.cpp Assets/virtual_path_tests.cpp Assets/content_pack_tests.cpp
-			Assets/mesh_level_tests.cpp
+			Assets/mesh_level_tests.cpp Assets/block_texture_tests.cpp Assets/packed_texture_tests.cpp
 		LIBRARIES engine::assets
 		SERIAL_CASES levels_of_long_slanting_triangles_are_made_in_time)
 	# Fixtures are read in place from the source tree; mutating cases copy them to the working directory.
 	target_compile_definitions(asset_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\""
 		"GAMEENGINE_TEST_RESOURCES_DIR=\"${GAMEENGINE_RESOURCES_DIR}\"" "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
+	# Object files (Milestone 14, slice 2a); its examples are in docs/evidence/m14-objects/Objects.
+	gameengine_add_test_executable(object_file_tests
+		LABELS assets unit
+		SOURCES Assets/object_file_tests.cpp
+		LIBRARIES engine::assets
+		SERIAL_CASES five_hundred_object_files_are_read_in_time)
+	target_compile_definitions(object_file_tests PRIVATE "GAMEENGINE_TEST_ASSETS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"")
 endif()
 
 if(TARGET engine::physics_scene AND TARGET engine::assets AND TARGET engine::renderer)

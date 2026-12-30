@@ -2,7 +2,13 @@
     void material(inout MaterialInputs material) {
         // Mesh UVs have v = 0 at an image's first row, and that row is v = 0 in the texture too.
         highp vec2 uv = getUV0() * materialParams.uvScale;
-        vec3 normal = texture(materialParams_normalMap, uv).xyz * 2.0 - 1.0;
+        vec4 mapped = texture(materialParams_normalMap, uv);
+        vec3 normal = mapped.xyz * 2.0 - 1.0;
+        if (materialParams.normalIn != 0) {
+            // Compressed, x and y alone: in red and alpha as ASTC, in red and green as BC5 (block_texture.h).
+            normal.xy = (materialParams.normalIn == 1 ? mapped.ra : mapped.rg) * 2.0 - 1.0;
+            normal.z = sqrt(max(1.0 - dot(normal.xy, normal.xy), 0.0));
+        }
         normal.xy *= materialParams.normalScale;
         // Filament's tangent frame is not normalized, and a non-uniform scale makes its axes very different lengths, which
         // would flatten the map on a long wall. Dividing by the lengths gives the same frame as unit axes would.

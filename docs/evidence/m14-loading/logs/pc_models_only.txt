@@ -1,0 +1,300 @@
+# run 1: the rest of the PC took 12 % of the processor just before
+startup_ms 1366.6
+loading_first_picture_ms 525.788
+loading_game_picture_ms 1366.57
+loading_pictures 6
+loading_longest_ms 175.172
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 159.287 174.941 160.002 162.954 175.172 8.4214 0.3375 20.9915 2.2508 3.7015 0.2119 4.1434 0.6541 1.9994 2.1049
+19:35:08.525 info   Loaded a.scene in 1360 ms: 4 assets in 7 steps, the longest 175 ms (reading); longest asset 175 ms, model models/Bottle2.glb; the run started in 3 ms
+# run 2: the rest of the PC took 9 % of the processor just before
+startup_ms 1296.96
+loading_first_picture_ms 480.754
+loading_game_picture_ms 1296.93
+loading_pictures 6
+loading_longest_ms 178.667
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 156.831 159.344 156.149 156.795 178.667 8.3937 0.321 19.4186 1.6055 3.4872 1.5473 1.6023 3.2811 1.9174 1.5657
+19:35:38.482 info   Loaded a.scene in 1290 ms: 4 assets in 7 steps, the longest 175 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 159 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 3: the rest of the PC took 10 % of the processor just before
+startup_ms 1271.33
+loading_first_picture_ms 463.932
+loading_game_picture_ms 1271.3
+loading_pictures 6
+loading_longest_ms 167.473
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.483 161.181 167.473 158.401 154.094 8.7355 0.3529 21.8484 1.9586 1.9728 1.9765 1.9949 1.9926 2.3963 1.6442
+19:36:08.441 info   Loaded a.scene in 1265 ms: 4 assets in 7 steps, the longest 167 ms (reading); longest asset 167 ms, model models/Bottle3.glb; the run started in 3 ms
+# run 4: the rest of the PC took 7 % of the processor just before
+startup_ms 1241.53
+loading_first_picture_ms 424.481
+loading_game_picture_ms 1241.5
+loading_pictures 6
+loading_longest_ms 180.118
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 156.417 156.693 157.16 157.871 180.118 8.7578 0.3465 19.25 1.4595 3.1602 1.7245 2.9863 1.7558 1.5197 3.1721
+19:36:38.284 info   Loaded a.scene in 1235 ms: 4 assets in 7 steps, the longest 176 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/Bottle4.glb; the run started in 2 ms
+# run 5: the rest of the PC took 8 % of the processor just before
+startup_ms 1262.42
+loading_first_picture_ms 441.806
+loading_game_picture_ms 1262.35
+loading_pictures 6
+loading_longest_ms 171.569
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.778 158.116 157.544 157.512 171.569 18.0256 0.8463 28.3935 2.1263 3.828 0.3307 3.7635 0.2996 1.5925 2.0856
+19:37:07.962 info   Loaded a.scene in 1255 ms: 4 assets in 7 steps, the longest 167 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 6: the rest of the PC took 11 % of the processor just before
+startup_ms 1254.44
+loading_first_picture_ms 445.099
+loading_game_picture_ms 1254.41
+loading_pictures 6
+loading_longest_ms 164.949
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 159.154 158.138 158.41 160.288 164.949 8.3751 0.3354 19.5955 2.2392 3.8916 1.8102 1.96 2.0199 2.2484 1.749
+19:37:46.046 info   Loaded a.scene in 1248 ms: 4 assets in 7 steps, the longest 161 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 160 ms, model models/Bottle4.glb; the run started in 2 ms
+# run 7: the rest of the PC took 13 % of the processor just before
+startup_ms 1274.89
+loading_first_picture_ms 449.632
+loading_game_picture_ms 1274.86
+loading_pictures 6
+loading_longest_ms 180.376
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.813 156.817 163.02 158.852 180.376 8.3505 0.341 21.2525 1.6382 3.0465 1.9765 1.4988 2.046 1.5798 1.7915
+19:38:23.885 info   Loaded a.scene in 1268 ms: 4 assets in 7 steps, the longest 176 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 163 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 8: the rest of the PC took 13 % of the processor just before
+startup_ms 1293.26
+loading_first_picture_ms 478.58
+loading_game_picture_ms 1293.22
+loading_pictures 6
+loading_longest_ms 178.748
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.311 156.759 157.076 156.444 178.748 8.3019 0.3404 19.9975 3.9491 1.9448 2.0825 2.0009 0.2339 3.762 1.9955
+19:39:09.799 info   Loaded a.scene in 1285 ms: 4 assets in 7 steps, the longest 174 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 157 ms, model models/WaterBottle.glb; the run started in 2 ms
+# run 9: the rest of the PC took 10 % of the processor just before
+startup_ms 1281.78
+loading_first_picture_ms 487.07
+loading_game_picture_ms 1281.75
+loading_pictures 6
+loading_longest_ms 163.839
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.479 163.839 160.272 156.912 146.325 8.8489 0.3648 19.4733 3.4272 2.1992 2.2868 2.0376 2.0207 4.0078 1.9101
+19:39:47.859 info   Loaded a.scene in 1275 ms: 4 assets in 7 steps, the longest 164 ms (reading); longest asset 164 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 10: the rest of the PC took 11 % of the processor just before
+startup_ms 1304.9
+loading_first_picture_ms 455.098
+loading_game_picture_ms 1304.87
+loading_pictures 6
+loading_longest_ms 182.981
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 156.962 160.448 178.92 161.778 182.981 8.6877 0.3202 20.3305 2.1776 4.0862 2.696 1.9898 1.9819 2.0225 2.0759
+19:40:17.818 info   Loaded a.scene in 1299 ms: 4 assets in 7 steps, the longest 179 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 179 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 11: the rest of the PC took 8 % of the processor just before
+startup_ms 1253.65
+loading_first_picture_ms 435.472
+loading_game_picture_ms 1253.63
+loading_pictures 6
+loading_longest_ms 179.255
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.283 157.029 156.952 159.252 179.255 8.3811 0.3364 19.9537 3.9579 1.941 1.9707 2.0561 1.9301 2.0101 1.998
+19:40:47.748 info   Loaded a.scene in 1247 ms: 4 assets in 7 steps, the longest 175 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 159 ms, model models/Bottle4.glb; the run started in 2 ms
+# run 12: the rest of the PC took 8 % of the processor just before
+startup_ms 1260.26
+loading_first_picture_ms 435.107
+loading_game_picture_ms 1260.23
+loading_pictures 6
+loading_longest_ms 181.161
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 156.942 156.481 165.26 156.806 181.161 8.4736 0.3469 19.7723 2.1877 3.716 2.0912 1.9769 1.9728 1.9811 2.0927
+19:41:17.669 info   Loaded a.scene in 1254 ms: 4 assets in 7 steps, the longest 177 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 165 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 13: the rest of the PC took 8 % of the processor just before
+startup_ms 1254.43
+loading_first_picture_ms 432.756
+loading_game_picture_ms 1254.4
+loading_pictures 6
+loading_longest_ms 184.449
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.49 157.795 156.498 156.973 184.449 8.4347 0.3425 19.6435 0.2573 3.7088 2.0473 1.9215 2.0621 1.9653 1.967
+19:41:47.530 info   Loaded a.scene in 1247 ms: 4 assets in 7 steps, the longest 180 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 14: the rest of the PC took 9 % of the processor just before
+startup_ms 1258.07
+loading_first_picture_ms 442.865
+loading_game_picture_ms 1258.04
+loading_pictures 6
+loading_longest_ms 177.336
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.984 158.212 156.172 157.121 177.336 8.3514 0.349 20.3404 1.983 1.9366 2.0579 1.9441 2.1246 1.9237 1.9726
+19:42:17.568 info   Loaded a.scene in 1251 ms: 4 assets in 7 steps, the longest 173 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 15: the rest of the PC took 7 % of the processor just before
+startup_ms 1250.91
+loading_first_picture_ms 440.181
+loading_game_picture_ms 1250.88
+loading_pictures 6
+loading_longest_ms 166.66
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.823 157.963 159.891 158.937 166.66 8.4235 0.3315 18.732 2.2825 1.6785 1.9854 1.9721 2.0053 2.0063 2.0658
+19:42:47.348 info   Loaded a.scene in 1244 ms: 4 assets in 7 steps, the longest 163 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 160 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 16: the rest of the PC took 7 % of the processor just before
+startup_ms 1255.94
+loading_first_picture_ms 439.72
+loading_game_picture_ms 1255.91
+loading_pictures 6
+loading_longest_ms 178.423
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.54 157.901 156.087 156.86 178.423 8.3842 0.3436 19.1141 1.9343 3.9414 2.0313 2.0059 1.9782 2.0699 1.9605
+19:43:17.047 info   Loaded a.scene in 1249 ms: 4 assets in 7 steps, the longest 174 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/WaterBottle.glb; the run started in 2 ms
+# run 17: the rest of the PC took 8 % of the processor just before
+startup_ms 1245.87
+loading_first_picture_ms 432.902
+loading_game_picture_ms 1245.84
+loading_pictures 6
+loading_longest_ms 175.664
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.514 155.622 158.146 157.617 175.664 8.3711 0.3474 20.5652 2.4643 2.0696 1.8022 2.1914 1.8246 1.9801 2.2052
+19:43:46.709 info   Loaded a.scene in 1239 ms: 4 assets in 7 steps, the longest 172 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 18: the rest of the PC took 8 % of the processor just before
+startup_ms 1261.93
+loading_first_picture_ms 431.045
+loading_game_picture_ms 1261.89
+loading_pictures 6
+loading_longest_ms 179.995
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 160.258 156.841 165.111 160.258 179.995 8.3791 0.5345 18.704 1.9743 3.9698 0.3028 3.6748 2.2619 1.7377 2.0457
+19:44:16.523 info   Loaded a.scene in 1255 ms: 4 assets in 7 steps, the longest 176 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 165 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 19: the rest of the PC took 12 % of the processor just before
+startup_ms 1324.82
+loading_first_picture_ms 479.119
+loading_game_picture_ms 1324.8
+loading_pictures 6
+loading_longest_ms 197.816
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 165.607 197.816 167.074 158.286 147.965 8.9298 0.3227 21.843 2.0855 3.8959 1.9888 2.0064 2.1991 1.7922 2.454
+19:44:46.436 info   Loaded a.scene in 1318 ms: 4 assets in 7 steps, the longest 197 ms (reading); longest asset 197 ms, model models/Bottle2.glb; the run started in 3 ms
+# run 20: the rest of the PC took 7 % of the processor just before
+startup_ms 1250.59
+loading_first_picture_ms 425.335
+loading_game_picture_ms 1250.55
+loading_pictures 6
+loading_longest_ms 175.27
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.157 162.482 162.708 158.442 175.27 8.1517 0.3963 20.7105 0.3232 3.5998 2.028 1.9485 2.2994 3.6971 1.9514
+19:45:16.258 info   Loaded a.scene in 1244 ms: 4 assets in 7 steps, the longest 171 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 162 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 21: the rest of the PC took 7 % of the processor just before
+startup_ms 1215.04
+loading_first_picture_ms 432.632
+loading_game_picture_ms 1215.01
+loading_pictures 6
+loading_longest_ms 157.276
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.202 156.909 157.276 156.705 145.969 8.3152 0.3315 18.6389 1.9258 3.9914 1.9975 1.9851 2.013 2.0505 2.0465
+19:45:45.908 info   Loaded a.scene in 1209 ms: 4 assets in 7 steps, the longest 157 ms (reading); longest asset 157 ms, model models/Bottle3.glb; the run started in 2 ms
+# run 22: the rest of the PC took 7 % of the processor just before
+startup_ms 1248.76
+loading_first_picture_ms 436.897
+loading_game_picture_ms 1248.73
+loading_pictures 6
+loading_longest_ms 172.38
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 159.203 156.79 157.012 158.08 172.38 8.372 0.3309 19.7929 2.0084 4.1501 1.7269 2.0674 1.9502 2.1208 1.8876
+19:46:15.611 info   Loaded a.scene in 1243 ms: 4 assets in 7 steps, the longest 168 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 159 ms, model models/WaterBottle.glb; the run started in 2 ms
+# run 23: the rest of the PC took 10 % of the processor just before
+startup_ms 1257.61
+loading_first_picture_ms 448.6
+loading_game_picture_ms 1257.57
+loading_pictures 6
+loading_longest_ms 164.712
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.98 157.163 159.208 161.219 164.712 8.6903 0.6212 23.7667 0.3566 4.817 1.683 2.0326 1.9791 2.1449 3.8972
+19:46:45.435 info   Loaded a.scene in 1251 ms: 4 assets in 7 steps, the longest 161 ms (reading); longest asset 161 ms, model models/Bottle4.glb; the run started in 3 ms
+# run 24: the rest of the PC took 10 % of the processor just before
+startup_ms 1256.93
+loading_first_picture_ms 433.377
+loading_game_picture_ms 1256.9
+loading_pictures 6
+loading_longest_ms 180.304
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.93 156.949 156.836 163.118 180.304 8.3829 0.3404 19.3227 2.013 3.6117 1.9914 2.0195 2.0112 1.9285 2.0552
+19:47:15.288 info   Loaded a.scene in 1250 ms: 4 assets in 7 steps, the longest 176 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 163 ms, model models/Bottle4.glb; the run started in 2 ms
+# run 25: the rest of the PC took 10 % of the processor just before
+startup_ms 1286.29
+loading_first_picture_ms 445.339
+loading_game_picture_ms 1286.26
+loading_pictures 6
+loading_longest_ms 183.037
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.243 157.323 174.523 160.572 183.037 8.2218 0.3344 20.7672 0.4138 4.5996 0.274 3.7521 0.3217 3.6771 0.3166
+19:47:45.169 info   Loaded a.scene in 1280 ms: 4 assets in 7 steps, the longest 179 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 174 ms, model models/Bottle3.glb; the run started in 3 ms
+# run 26: the rest of the PC took 13 % of the processor just before
+startup_ms 1262.47
+loading_first_picture_ms 468.416
+loading_game_picture_ms 1262.44
+loading_pictures 6
+loading_longest_ms 160.293
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.545 156.722 157.886 160.293 151.962 8.6159 0.3415 19.9237 2.0285 3.8701 2.3363 1.6962 2.0274 1.9574 2.0101
+19:48:15.048 info   Loaded a.scene in 1256 ms: 4 assets in 7 steps, the longest 160 ms (reading); longest asset 160 ms, model models/Bottle4.glb; the run started in 3 ms
+# run 27: the rest of the PC took 11 % of the processor just before
+startup_ms 1248.29
+loading_first_picture_ms 433.119
+loading_game_picture_ms 1248.25
+loading_pictures 6
+loading_longest_ms 174.508
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 158.705 157.005 158.171 157.733 174.508 9.0121 0.3222 21.5428 2.0052 4.2842 0.401 2.2037 2.1945 1.8458 3.9509
+19:48:44.644 info   Loaded a.scene in 1242 ms: 4 assets in 7 steps, the longest 170 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 158 ms, model models/WaterBottle.glb; the run started in 2 ms
+# run 28: the rest of the PC took 7 % of the processor just before
+startup_ms 1276.72
+loading_first_picture_ms 452.176
+loading_game_picture_ms 1276.69
+loading_pictures 6
+loading_longest_ms 181.18
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 159.176 161.327 157.159 157.284 181.18 8.3835 0.3522 20.0635 1.9402 2.0201 1.9642 1.9617 2.0402 1.9687 2.0358
+19:49:14.506 info   Loaded a.scene in 1270 ms: 4 assets in 7 steps, the longest 177 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 161 ms, model models/Bottle2.glb; the run started in 2 ms
+# run 29: the rest of the PC took 7 % of the processor just before
+startup_ms 1311.49
+loading_first_picture_ms 482.702
+loading_game_picture_ms 1311.45
+loading_pictures 6
+loading_longest_ms 182.188
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 166.83 156.078 157.861 157.177 182.188 8.6182 0.3671 20.2073 1.9423 1.9747 2.0302 1.96 1.9961 0.2288 2.1336
+19:49:44.330 info   Loaded a.scene in 1305 ms: 4 assets in 7 steps, the longest 178 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 167 ms, model models/WaterBottle.glb; the run started in 2 ms
+# run 30: the rest of the PC took 8 % of the processor just before
+startup_ms 1237.31
+loading_first_picture_ms 425.962
+loading_game_picture_ms 1237.29
+loading_pictures 6
+loading_longest_ms 169.391
+loading_over_100ms 5
+loading_over_500ms 0
+loading_picture_ms 157.483 162.261 156.616 157.248 169.391 8.3249 0.3334 19.5221 1.9457 1.9695 2.1016 1.9718 2.2071 3.7424 0.2581
+19:50:14.042 info   Loaded a.scene in 1231 ms: 4 assets in 7 steps, the longest 165 ms (starting the run, then the first frame, then to the GPU from 0 %); longest asset 162 ms, model models/Bottle2.glb; the run started in 2 ms

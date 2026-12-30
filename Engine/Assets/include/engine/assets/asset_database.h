@@ -6,6 +6,7 @@
 
 #include "engine/assets/asset_types.h"
 #include "engine/assets/content_source.h"
+#include "engine/assets/object_file.h"
 #include "engine/assets/virtual_paths.h"
 
 #include <engine/core/Result.hpp>
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -52,8 +54,10 @@ using MaterialAsset = LoadedAsset<MaterialData>;
 using EnvironmentAsset = LoadedAsset<EnvironmentData>;
 using EffectAsset = LoadedAsset<EffectData>;
 using AnimGraphAsset = LoadedAsset<AnimGraphData>;
+using ObjectAsset = LoadedAsset<ObjectData>;
 
-// A file decoded away from the database, ready for AssetDatabase::commit_import. Holds no database state.
+// A file decoded away from the database, ready for AssetDatabase::commit_import. Holds no database state. An object file is
+// not decoded here: it may be based on another file of the database.
 struct PreparedImport {
 	std::filesystem::path source;
 	AssetType type = AssetType::Unknown;
@@ -93,6 +97,8 @@ public:
 	[[nodiscard]] std::optional<AssetMetadata> find(AssetId id) const;
 	// The path is normalized first.
 	[[nodiscard]] std::optional<AssetMetadata> find(std::string_view path) const;
+	// The same, and from a path an asset has moved away from, the redirectors there are followed.
+	[[nodiscard]] std::optional<AssetMetadata> find_moved(std::string_view path) const;
 
 	// Imports on first use, then returns the cached data. NotFound for unknown ids and missing files,
 	// InvalidArgument for a type mismatch, ParseError for invalid content.
@@ -102,6 +108,13 @@ public:
 	Result<EnvironmentAsset> load_environment(AssetId id);
 	Result<EffectAsset> load_effect(AssetId id);
 	Result<AnimGraphAsset> load_animgraph(AssetId id);
+	// An object file as it is after `based_on`: the files it is based on are loaded with it, and the revision of each file
+	// based on one that changes (reload, save, or another asset at its path) increases too.
+	Result<ObjectAsset> load_object(AssetId id);
+	// The object file this one was based on when it was last read; null for none.
+	[[nodiscard]] AssetId object_base(AssetId id) const;
+	// What save_object_text() would say of a text, and what it reads as; with no id, what create_object_text() would. Writes nothing.
+	Result<std::shared_ptr<const ObjectData>> check_object_text(AssetId id, std::string_view text);
 
 	// Writes a new .material under a free name based on `path`, with a .meta holding a new random id, and rescans.
 	Result<AssetId> create_material(std::string_view path, const MaterialData& material);
@@ -119,6 +132,12 @@ public:
 	// written when it does not read, and the error names its line), then written as it is, comments and all.
 	Result<AssetId> create_animgraph_text(std::string_view path, std::string_view text);
 	Result<void> save_animgraph_text(AssetId id, std::string_view text);
+	// The same for object files (.object), with the text as it is.
+	Result<AssetId> create_object_text(std::string_view path, std::string_view text);
+	Result<void> save_object_text(AssetId id, std::string_view text);
+	// Gives every path in every object file (rewrite_object_paths) to `path` and writes the files where its answer differs;
+	// one that does not read is changed too. Returns how many were written.
+	Result<std::size_t> fix_object_paths(const std::function<std::string(const std::string& path)>& path);
 	// Replaces a model's clip events in its .meta (see normalize_clip_events). The model is not re-imported and its
 	// revision stays; find() returns the new events at once.
 	Result<void> set_clip_events(AssetId id, std::vector<ClipEvent> events);
@@ -154,7 +173,16 @@ public:
 	Result<void> reload(AssetId id);
 	// Drops cached data nobody outside the database references. Returns how many entries were freed.
 	std::size_t unload_unused();
+	// Frees the keys of a cached model's clips, which take several times what is built from them (Milestone 14, slice 6c).
+	// The model stays the same data, for whoever holds it: its clips keep their names and durations, with no tracks and
+	// AnimationClip::keys_released set. For a host that built what it plays from them, on the owner thread, with nothing
+	// reading the tracks. Returns the bytes freed: 0 for a model not in the cache or with no keys.
+	std::size_t release_clip_keys(AssetId id);
+	// The model read from its file again, beside the cached one, which stays as it is: for keys that were released.
+	Result<std::shared_ptr<const MeshData>> read_mesh_again(AssetId id) const;
 	[[nodiscard]] std::size_t cached_count() const noexcept;
+	// Adds the models, textures and environments in the cache to a count (Milestone 14, slice 0).
+	void count_held(HeldBytes& bytes) const;
 	// The folder the database writes to; empty for a content pack.
 	[[nodiscard]] const std::filesystem::path& root() const noexcept;
 	// Where its files come from.
@@ -162,6 +190,7 @@ public:
 
 private:
 	struct Impl;
+	Result<ObjectData> read_new_object(std::string_view text);
 	Result<AssetId> import_source(const std::filesystem::path& source, const PreparedImport* prepared);
 	explicit AssetDatabase(std::unique_ptr<Impl> impl) noexcept;
 	std::unique_ptr<Impl> impl_;

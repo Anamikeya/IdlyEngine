@@ -11,7 +11,7 @@
 #include <type_traits>
 namespace engine::commands {
 namespace {
-constexpr std::array<CommandDescriptor, 24> descriptors{
+constexpr std::array<CommandDescriptor, 25> descriptors{
     {{"entity.create", Capability::Edit, "name, transform, parent, optional new stable ID, components", "Create Entity"},
      {"entity.delete", Capability::Edit, "stable ID; deletes subtree", "Delete Entity"},
      {"entity.rename", Capability::Edit, "stable ID, name", "Rename Entity"},
@@ -35,7 +35,9 @@ constexpr std::array<CommandDescriptor, 24> descriptors{
      {"component.instances.set", Capability::Edit, "stable ID, instance set (collision, shadows, placements), or none to remove; needs a mesh", "Change Instance Set"},
      {"instances.add", Capability::Edit, "stable ID of a set, finite TRS each, at least one; appended", "Add Instances"},
      {"instances.remove", Capability::Edit, "stable ID of a set, indices, each once; later indices move down", "Remove Instances"},
-     {"instances.set", Capability::Edit, "stable ID of a set, indices, each once, and a finite TRS for each", "Change Instances"}}};
+     {"instances.set", Capability::Edit, "stable ID of a set, indices, each once, and a finite TRS for each", "Change Instances"},
+     {"component.interact.set", Capability::Edit, "stable ID, object file, key (unique in the scene, or empty), states that differ from the file's, links, or none to remove",
+      "Change Interactive Object"}}};
 struct Guard {
     bool &busy;
     explicit Guard(bool &b) : busy(b) {
@@ -165,6 +167,8 @@ template <class T> Result<void> change(EntityRecord &e, const T &cmd) {
         e.components.ragdoll = cmd.ragdoll;
     else if constexpr (std::is_same_v<T, SetScript>)
         e.components.script = cmd.script;
+    else if constexpr (std::is_same_v<T, SetInteract>)
+        e.components.interact = cmd.interact;
     else if constexpr (std::is_same_v<T, SetInstances>) {
         const auto was = std::move(e.components.instances);
         e.components.instances = cmd.instances;
@@ -179,6 +183,10 @@ template <class T> Result<void> change(EntityRecord &e, const T &cmd) {
         static_assert(!sizeof(T), "not a command of one entity");
     return {};
 }
+// The key of an entity's interactive object; empty without one.
+std::string key_of(const EntityRecord &e) {
+    return e.components.interact ? e.components.interact->key : std::string{};
+}
 // What the commands of a batch work on, one after another: the whole scene as a copy, or the scene as it is with a copy
 // of only what the batch names. Both answer alike, so a command does not know which it has.
 class WholeScene {
@@ -189,6 +197,9 @@ class WholeScene {
     std::size_t size() const { return records_.size(); }
     bool contains(EntityId id) const { return records_.contains(id); }
     std::optional<EntityRecord> copy(EntityId id) const { return get(records_, id); }
+    bool key_taken(const std::string &key) const {
+        return std::ranges::any_of(records_, [&](const auto &entry) { return entry.second.components.interact && entry.second.components.interact->key == key; });
+    }
     // Changes an entity it has. `apply` gives a Result: once it refuses, the batch is over and the copy with it.
     template <class Change> Result<void> edit(EntityId id, const Change &apply) { return apply(records_.at(id)); }
     void add(EntityRecord e) { records_.emplace(e.id, std::move(e)); }
@@ -220,7 +231,16 @@ class PartOfScene {
     const Scene &scene_;
     std::map<EntityId, std::optional<EntityRecord>> touched_; // Empty: removed.
     std::map<EntityId, std::set<EntityId>> under_;            // The touched ones by parent.
+    std::map<std::string, std::size_t> keys_;                 // Those of the touched ones, and how many have each.
     std::size_t size_;
+    void count_key(const std::string &key, bool there) {
+        if (key.empty())
+            return;
+        if (there)
+            ++keys_[key];
+        else if (const auto found = keys_.find(key); --found->second == 0)
+            keys_.erase(found);
+    }
 
   public:
     explicit PartOfScene(const Scene &scene) : scene_(scene), size_(scene.size()) {}
@@ -233,15 +253,25 @@ class PartOfScene {
         const auto found = touched_.find(id);
         return found == touched_.end() ? scene_.inspect(id) : found->second;
     }
+    bool key_taken(const std::string &key) const {
+        const EntityId holder = scene_.find_by_key(key);
+        return keys_.contains(key) || (holder && !touched_.contains(holder));
+    }
     template <class Change> Result<void> edit(EntityId id, const Change &apply) {
         auto found = touched_.find(id);
         if (found == touched_.end()) {
             found = touched_.emplace(id, scene_.inspect(id)).first;
             under_[found->second->parent].insert(id);
+            count_key(key_of(*found->second), true);
         }
         const EntityId was = found->second->parent;
+        const std::string key = key_of(*found->second);
         if (auto applied = apply(*found->second); !applied)
             return applied;
+        if (const std::string now = key_of(*found->second); now != key) {
+            count_key(key, false);
+            count_key(now, true);
+        }
         if (const EntityId now = found->second->parent; now != was) {
             under_[was].erase(id);
             under_[now].insert(id);
@@ -250,6 +280,7 @@ class PartOfScene {
     }
     void add(EntityRecord e) {
         const EntityId id = e.id;
+        count_key(key_of(e), true);
         auto &under = under_[e.parent];
         under.insert(under.end(), id); // New IDs ascend.
         touched_.insert_or_assign(id, std::move(e));
@@ -260,8 +291,10 @@ class PartOfScene {
             return;
         --size_;
         auto &record = touched_[id];
-        if (record)
+        if (record) {
             under_[record->parent].erase(id);
+            count_key(key_of(*record), false);
+        }
         record.reset();
     }
     // Only for as long as nothing is changed; the whole scene's stay as they were instead. Whoever changes entities
@@ -330,6 +363,7 @@ template <class Staged> Result<void> run(Staged &staged, const Command &command,
                     std::vector<std::pair<EntityId, EntityId>> queue{{cmd.id, staged.copy(cmd.id)->parent}};
                     std::map<EntityId, bool> visited; // A staged cycle must not loop forever.
                     std::map<EntityId, EntityId> copy_of;
+                    std::map<std::string, std::string> key_now; // The keys in the subtree, and those of the copies.
                     for (std::size_t i = 0; i < queue.size(); ++i) {
                         const auto [original, parent] = queue[i];
                         if (!visited.emplace(original, true).second)
@@ -341,6 +375,11 @@ template <class Staged> Result<void> run(Staged &staged, const Command &command,
                         copy.parent = parent;
                         if (i == 0 && !cmd.name.empty())
                             copy.name = cmd.name;
+                        if (auto &interact = copy.components.interact; interact && !interact->key.empty()) {
+                            auto key = cmd.keys ? next_free_key(interact->key, [&](const std::string &k) { return staged.key_taken(k); }) : std::string{};
+                            key_now.emplace(interact->key, key);
+                            interact->key = std::move(key);
+                        }
                         receipt.created.push_back(copy.id);
                         copy_of.emplace(original, copy.id);
                         for (const auto child : children(original))
@@ -348,9 +387,16 @@ template <class Staged> Result<void> run(Staged &staged, const Command &command,
                                 queue.emplace_back(child, copy.id);
                         staged.add(std::move(copy));
                     }
-                    // A script property naming an entity of the subtree now names its copy, as the parents do.
+                    // A script property naming an entity of the subtree now names its copy, as the parents do, and so does a
+                    // link of an interactive object. One whose copy has no key cannot be followed: the link goes.
                     for (const auto &entry : copy_of) {
                         auto linked = staged.edit(entry.second, [&](EntityRecord &copy) -> Result<void> {
+                            if (auto &interact = copy.components.interact) {
+                                for (auto &link : interact->links)
+                                    if (const auto copied = key_now.find(link.key); copied != key_now.end())
+                                        link.key = copied->second;
+                                std::erase_if(interact->links, [](const ObjectLink &link) { return link.key.empty(); });
+                            }
                             if (!copy.components.script)
                                 return {};
                             for (auto &property : copy.components.script->properties)

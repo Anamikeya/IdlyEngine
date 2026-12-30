@@ -425,7 +425,7 @@ ENGINE_TEST(the_third_person_template_comes_after_the_others)
 	ENGINE_CHECK_EQ(list[3].name, std::string("Third Person"));
 	ENGINE_CHECK(!list[3].description.empty());
 	ENGINE_CHECK(list[3].project == (templates / "ThirdPerson" / "Project").lexically_normal());
-	for (const char *file : {"Game.project", "Scenes/level.scene", ".mcp.json", "README.md", "ASSET_LICENSES.md", "Tests/walk_to_goal.txt",
+	for (const char *file : {"Game.project", "Scenes/level.scene", ".mcp.json", "README.md", "ASSET_LICENSES.md", "Tests/walk_to_goal.txt", "Tests/level.test",
 		     "Assets/models/Mannequin.glb", "Assets/models/rock.obj", "Assets/Scripts/CharacterAnimation.lua", "Assets/Scripts/Goal.lua",
 		     "Assets/Animation/Character.animgraph"})
 		ENGINE_CHECK(fs::exists(list[3].project / file));

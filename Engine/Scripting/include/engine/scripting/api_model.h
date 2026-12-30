@@ -24,7 +24,7 @@ enum Basic : std::uint8_t {
 };
 
 // A literal text that names something of the project.
-enum class NameKind : std::uint8_t { None, Action, Axis, Script, Asset, Scene };
+enum class NameKind : std::uint8_t { None, Action, Axis, Script, Asset, Scene, ObjectKey, ObjectAction, ObjectState, ObjectValue };
 
 // A type as the stub file writes it: `number`, `Entity?`, `number|boolean|nil`, `Entity[]`.
 struct StubType {

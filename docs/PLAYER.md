@@ -6,8 +6,12 @@ graphics driver with OpenGL 4.1, and nothing installed.
 
 ## What a person sees
 
+- **Loading screen** (Milestone 14): the game's name and a bar while the first scene is loaded, about 30 ms of work between
+  two pictures. Nothing of the game runs until all of it is there and on the graphics card. A scene loaded later, by a script,
+  Restart or Start screen, shows it only when that takes over a quarter of a second; until then the last picture stays, and what
+  is loaded already takes no time at all. Losing the window meanwhile pauses the game that was being played.
 - **Start screen:** the game's name over its scene, with **Play**, **Settings** and **Quit**, and the keys along the
-  bottom. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
+  bottom: those the game binds in `Game.project` (Milestone 14; of a gamepad while one is used, and on a phone what the thumbs do), also in the pause menu, or the shooter's for a game without input lines. The game waits behind it at its first moment, so Play starts it exactly as a fresh one.
 - **Playing:** the game holds the mouse. **Esc** pauses, and so does switching to another window.
 - **Pause menu:** **Resume** (or Esc again), **Restart** for a fresh game, **Settings**, **Start screen** and **Quit**.
 - **A game won or lost** shows its score with **Play again**, **Start screen** and **Quit**; R plays again too. A game
@@ -56,7 +60,33 @@ A project with no `input_action` or `input_axis` line plays with the engine's fi
 as before: `MoveForward` W, `MoveBack` S, `MoveLeft` A, `MoveRight` D, `Jump` Space, `Sprint` LeftShift, `Fire` the left
 button, `Reload` R, `Interact` E, `Shoulder` Q, the mouse to look; and on a gamepad the D-pad and left stick to move,
 A to jump, the left stick's click to sprint, the right trigger to fire, X to reload, Y to interact, the right bumper for
-the shoulder and the right stick to look. A game that names its input names them all: the defaults are not added to it.
+the shoulder and the right stick to look. `InteractNext` (Milestone 14) is on Tab and the left bumper, and `PutDown` on G; on a gamepad it has no button here, since X reloads. A game that names its input names them all: the defaults are not added to it.
+
+### Using things
+
+In a scene with interactive objects (Milestone 14, slice 2d; `INTERACT` in the scene) the engine chooses what the player can use: the thing within
+1.9 m that is nearest and most looked at, if nothing hides it. It is outlined, and a short list beside it says what can be done, at the bottom of
+the screen when the thing is out of the picture. At most four lines are the thing's.
+
+- `Interact` does the marked line, `InteractNext` marks the next one. "Stand up" (or "Stop" on the way) has a line of its own below the others and is
+  always there; a new push to walk does the same.
+- **Taking and putting down** (slice 3a). What is in a hand has lines of its own after the thing's, at the most four together, or alone where nothing is chosen. `PutDown` puts down what was taken last whatever is marked: on the place that is looked at, at the
+  free spot nearest to the look. Where there is no place nothing can be put down; where there is no room the line says so, up to 10 ticks after the room has gone or come, and the press goes by what is there then; after one that is refused the line says so at once. `Interact` marks what is in the hand last of all, after "Stand up", so a press on a chair does not drop it.
+  An open drawer and what lies in it have each other's lines.
+  A hand that holds something opens and shuts nothing: the other one does. Who dies, falls or is removed leaves the thing on the floor beside them.
+- **Reading** (slice 3b). A thing with pages is read from the hand ("Read the folder"), standing or seated. The page is large on the screen. `Interact` turns to the next and stops after the last, `InteractNext` turns back, `PutDown` stops at once. So does a new push to walk; who was already walking when they pressed `Interact` walks on and reads.
+  For 15 ticks after a press that stopped it no key and no button does anything, so a double press neither gets up nor puts the thing down.
+  Who reads in a chair stops reading first and gets up with the next press. Nothing else can be chosen until then.
+- A line that is grey says why it cannot be done just now, such as "Something is in the way". It is never marked; when there is no other, `Interact` says the reason again.
+- **A press that was for a thing is not seen by scripts;** one with nothing to use is. So is `InteractNext` where there are not two lines to choose from, and `Interact` while something only goes on by
+  itself ("Getting up"), but for a second press within 15 ticks. A scene with no interactive object has its input as before.
+- A game with `input_action` lines of its own needs both: `input_action "Interact" key:E pad:Y` and `input_action "InteractNext" key:Tab pad:LeftBumper`, and with things to carry `input_action "PutDown" key:G pad:X`.
+  Without them, or with two actions on one key, button or trigger, the run says so in its issues and Package Project in its notes. Neither stops anything.
+- **On a phone** (slice 2e) every line is a button with its text, and so is the way out, framed in yellow and always in the same place, the lowest; a small ring marks the thing. A finger does that line at once, whatever is marked; on a grey one it has the
+  reason said. **A tap on the thing itself** (at most 200 ms and 10 dp, not on a button nor in the circle where the stick is drawn; anything more turns the view or walks) does what it has one line for, also from across the room: the character walks there, round
+  corners too, at most 10 m. With several lines, or one that cannot be done now, the thing's buttons show and stay until the person walks away from it (0.3 m, but not in the first 2 s, so a thumb may stay on the stick), turns away, taps on something else or 10 s are over. A tap within 25 dp of a thing means it, unless something hides it.
+- `highlight 1 0.667 0.157` in `Game.project` is the outline's colour (red, green, blue, 0 to 1; this orange when the line is left out), `highlight none`
+  draws none. A phone never draws it: there it costs more than 1 ms a frame. An engine from before it refuses the file.
 
 The built-in rules read the fixed names when the game has them: `MoveForward`... `Shoulder` as actions, and the axes
 `move_x`, `move_y` (walking at the stick's speed, so half a stick is half the speed), `look_x` and `look_y`. Scripts read
@@ -112,6 +142,14 @@ in an arc at the bottom right in the order the actions are named (the first is t
 gets JUMP, ROLL and SHOULDER. A game with no input lines at all keeps the phone's layout from before: FIRE, JUMP,
 RELOAD and USE (`Interact`), no button for `Shoulder`. The pause button stays at the top right.
 
+In a scene with things to use (Milestone 14, slice 2e; "Using things" above) up to four buttons of 116 x 44 dp for what can be done and one for the way out stand beside the free thumb,
+wherever the layout's own buttons, the pause button and the stick's side leave room, in columns from the edge inward. They are made smaller, to 0.7 of that, where a game's layout leaves less, and lie over its buttons only when even
+that does not fit. `Interact`, `InteractNext` and `PutDown` have no button of their own there, whatever the layout says: `Interact`'s comes back while nothing can be done, if the scene has scripts that may want it.
+While something is read the page stands between the stick and the buttons, and these are "Next page", "Page back" and "Stop reading", always in the same places.
+The buttons come and go without touching a finger that is down: the thumb on the stick walks on, and a finger resting where a new button appears does not press it. For 0.3 s after a button has gone
+a finger that comes down in its place does nothing, so a double tap on "Stop" is one press. There a finger's first movement counts from the moment it is no tap any more, with all it moved until then: after 10 dp or 200 ms, up to 250 ms
+(and a frame) for one that rests. A thumb that comes down in the stick's drawn circle walks at once; elsewhere on the stick's side a short touch is a tap.
+
 While a finger drives (an action going down or tapped, the stick leaving the centre, a drag), only the screen's holds
 and axes count, as with the gamepad; a key or pad button takes over again. A thumb that stays on the stick meanwhile
 takes the screen back when it pushes past the axis's dead zone or moves a quarter of the stick's travel from where it
@@ -132,7 +170,7 @@ phone_graphics scale 0.5 shadows 0 skinned 16
   of a horde's nearest agents get a skeleton of their own (48 when left out; Dead Signal's own host has no such horde and does not
   use it). Each once, in any order, at least one; what is left out keeps the default. A value out of its range or an unknown word is an error with its line.
 - One line. The Windows player and the editor do not use it; settings saved by the editor keep it. An engine from before it refuses the file.
-- Of our games only the District has one: the budget accepted for the Adreno 611, with which it runs at about 32 fps there (`docs/evidence/m13-phone/README.txt`).
+- The template Room has `phone_graphics shadows 0`. The District has the budget accepted for the Adreno 611, with which it runs at about 32 fps there (`docs/evidence/m13-phone/README.txt`).
 
 These can also be set when the app is started with intent string extras (`adb shell am start -n
 <package>/android.app.NativeActivity --es scale 0.75 --es msaa 2`): `scale` (the drawn resolution against the screen's), `msaa`,
@@ -147,6 +185,23 @@ host, not Dead Signal, also take `scene` (a scene to open with instead of `start
 `GameEngine`): frames a second; the milliseconds a frame spent in the update, the UI, building and rendering, and the slowest
 frame; the ticks run (600 in 10 s is full speed, fewer is slow motion); the horde's agents; and for the last frame the
 renderables, the instances drawn and the GPU's time (that one frame's, not a mean; `GPU time not known` when the driver does not say). `docs/evidence/m13-phone/measure.py` runs an app with them and reads these lines; its README beside it, and `docs/evidence/m12-phone/README.txt` for the other sizes and settings, measure the District APK.
+
+Since Milestone 14 (slice 0) the same host also says what a game holds in memory. When the renderer starts, `Compressed textures:`
+names the formats the driver offers (ASTC, ETC2, BC1 and BC3, BC5, BC7). With each 10-second line comes `memory:`, in MiB: what the renderer has
+uploaded, by kind (textures, meshes, render targets, and the rest: the sky, lists of placements, the UI), and the images, models and clips kept decoded in main memory;
+and, when that changed, the ten assets that take the most. These are the sizes of what we made ourselves, exact for that; what the driver
+adds is not in them. Android's low-memory warning is logged. In a scene with things to use a line `interactions:` follows the first (slice 8a): the milliseconds a tick took on average for choosing and doing, and beside
+them for the clips and hands that show it; how many of these ticks took over 1 ms, the budget of a phone; and the longest of both since the start. `docs/evidence/m14-phone/tools/phone_run.py` reads all of this for the full room. Three more extras measure:
+
+- `time_pictures 300,900,1800` (1 to 8 ticks, rising): when the game has passed the last of them, it waits while each of those frames is timed, the scene
+  alone at the drawn resolution, the whole picture on a target of the window's size, and the whole picture with the outline on the object nearest the
+  middle. The way is the one of the lab (`AI_Filament`), so the numbers compare: batches of pictures drawn off screen, at most
+  four under way, from an idle graphics chip to an idle one, less a short batch, in 15 rounds of shuffled order; a line gives the median and the
+  middle half. It ends with a check, that twice the pictures take twice as long, and with `The pictures are timed`. The GPU's time in the 10-second line is one frame's and cannot be compared with these.
+- `resume 1`: a game that was being played when the app lost the front goes on by itself once it is back. A pause made with Back or the pause button stays.
+- `fill_memory 1200` (MiB, at most 1220): 10 s after the start the app fills 100 MiB of main memory every 2 s, the last block only what is missing, until it
+  and the graphics memory counted reach that much together (its own part as Android's `TOTAL PSS` counts it); holds it for 60 s and gives it back. If Android warns, less than 150 MiB are left or the app
+  loses the front or its window, all of it is given back at once and the test is over. **Android may close other apps for it**, so ask the phone's owner first.
 
 ## Where it keeps things
 
@@ -180,13 +235,33 @@ For development and tests; a person never needs them.
 | `--project <folder>` | A project folder instead of a pack, read as the editor has it: `Game.project`, the scenes, `Assets` |
 | `--user-dir <folder>` | Settings and logs there instead of `%LOCALAPPDATA%\<Game>` |
 | `--game-log <file>` | The game's state as text, 20 lines a second: the editor's Play fields, with the player's screen, window, settings and the scene being played (`scene=`) in front and where the camera looks. Each script error is said once, on a line of its own after the state line: `script_error=<file>:<line>: <message>` (line breaks as spaces, at most 300 bytes after `=`); `script_errors=N` on the state line still counts them |
-| `--perf-log <file>` | Timings when the program ends, as the editor writes them. Since slice 6 of Milestone 12 `horde_step_ms_mean` and `_max`, the horde's part of the gameplay tick, and `horde_navigation_ms_mean` and `_max`, what of that went into finding ways round the walls. Since Milestone 12 (slice 2b) also `renderables_peak` and what instance sets drew (`instance_sets`, `instances`, `instances_drawn_mean` for the camera, `instances_casting_mean` into shadow maps, `instance_draws_mean`, `instance_uploads`). Since slice 3 also the triangles a drawn frame held, before Filament leaves out whole renderables: `object_triangles_mean` for entities, `instance_triangles_mean` for sets in the camera's view and `instance_shadow_triangles_mean` for sets casting shadows (each caster once, though the sun's shadow has 1 to 4 maps by its quality and draws a caster into each it reaches), each with a `_full_mean` saying what full detail would take, and `level_switches`, how often something changed its level of detail. A `--perf-log` or `--game-log` whose folder does not exist is refused before the window opens (Milestone 12, fix F3). Since Milestone 13 the player records what each script costs while this switch is given, never without it, and the log ends with it: see "What scripts cost" below |
+| `--perf-log <file>` | Timings when the program ends, as the editor writes them. Since slice 6 of Milestone 12 `horde_step_ms_mean` and `_max`, the horde's part of the gameplay tick, and `horde_navigation_ms_mean` and `_max`, what of that went into finding ways round the walls. Since Milestone 12 (slice 2b) also `renderables_peak` and what instance sets drew (`instance_sets`, `instances`, `instances_drawn_mean` for the camera, `instances_casting_mean` into shadow maps, `instance_draws_mean`, `instance_uploads`). Since slice 3 also the triangles a drawn frame held, before Filament leaves out whole renderables: `object_triangles_mean` for entities, `instance_triangles_mean` for sets in the camera's view and `instance_shadow_triangles_mean` for sets casting shadows (each caster once, though the sun's shadow has 1 to 4 maps by its quality and draws a caster into each it reaches), each with a `_full_mean` saying what full detail would take, and `level_switches`, how often something changed its level of detail. A `--perf-log` or `--game-log` whose folder does not exist is refused before the window opens (Milestone 12, fix F3). Since Milestone 13 the player records what each script costs while this switch is given, never without it, and the log ends with it: see "What scripts cost" below. Since Milestone 14 (slice 0) also what the game holds at the end: `gpu_texture_bytes`, `gpu_mesh_bytes`, `gpu_target_bytes` and `gpu_other_bytes` (what the renderer made, not what the driver adds), `decoded_asset_bytes` in main memory, `texture_formats`, and up to ten `largest_asset <bytes> <path>` lines. Since slice 8a also what interactive objects cost a tick: `interactions_ms_mean` and `_max` for choosing and doing, `interaction_figures_ms_mean` and `_max` for the clips, palms and feet that show it, and `interaction_ticks_over_200us` and `_over_1000us`, the ticks in which both together took longer than a PC's and a phone's budget; all 0 without such objects |
 | `--perf-run <seconds>` | With `--perf-log`: Play starts by itself two seconds in, nobody at the controls, and the program ends after that long. It neither takes the mouse nor the keyboard's focus. Since Milestone 12 (slice 0) this Play starts the start scene anew instead of resuming the run behind the start screen, so the log holds the run's own start and first frames |
 | `--perf-ticks <n>` | With `--perf-run` (Milestone 12, slice 0): the program ends once the game has run `n` ticks, and `--perf-run`'s seconds are the most it may take. A camera that moves by ticks is then drawn over the same way however slow the frames are. The log says which ended it: `perf_run_ended_by ticks` or `seconds` |
-| `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1 |
+| `--time-pictures <tick,...>` | With `--perf-run` and without `--perf-ticks` (Milestone 14, slice 0): the frames of these ticks (1 to 8, rising) are timed one by one, as the phone's extra `time_pictures` does ("Graphics on a phone"), and the program ends after it. The perf log gets a `picture` line for each case. The time the game waited is in that run's frame times, so take those from another run; what the timing drew into is freed before the memory is counted. A run whose seconds end before the last tick has timed nothing: the log and stderr say so, and the exit code is 1 |
+| `--hidden` | Only with `--perf-run` (Milestone 12, slice 0): the timed run draws at 1920 x 1080 with vsync off, whatever the game or the person set, in a window that is made hidden and never shown or focused, and shows no dialog. It reads no settings and changes none, and keeps a log file only with `--user-dir`. If the window does not come out at 1920 x 1080 the run stops with exit code 1. With `--capture-dir` it also keeps `loading.png`, the first picture of the loading screen drawn with the bar half full or more; a load that short of pictures leaves none. Keeping it takes over 100 ms, so do not time loading in the same run |
 | `--ui-map <file>` | Where the menus' controls are, for real-input runs |
 | `--capture-dir <folder>` | F12 saves the frame as the GPU drew it, `capture-<n>.ppm`. A screen capture cannot see a fullscreen window, which bypasses the desktop's compositor |
 | `--no-dialogs` | An error that stops the game goes to the log and stderr only |
+| `--interaction-proof` | Milestone 14's proof: plays the project in `interaction-proof\` beside the program at once, a room with a chair, a table, a drawer, a door and a light switch to use ("Using things"). The switch adds one key of its own, V, for the view through one's own eyes and back; without it the same project plays as any other. It takes no `--pack` or `--project`; `--headless` works with it. With `--hidden`, `--perf-run` and `--capture-dir` it saves one picture by itself, a second in. The keys are in `docs/evidence/m14-proof/README.md`. |
+
+### What loading looked like
+
+With `--perf-log` the log also says how the first scene's loading looked (Milestone 14, slice 6c). `startup_ms` stays the time to the game's own
+first picture.
+
+- `loading_first_picture_ms`, `loading_game_picture_ms`: the loading screen's first picture and the game's, since the program started.
+- `loading_pictures`: pictures of the loading screen. `loading_longest_ms`: the longest any stood, `loading_over_100ms` and `loading_over_500ms`
+  how many stood longer than that, the game's own first ten counted too, as they are the last that can stall.
+- `loading_picture_ms`: every one of those times, in order.
+
+The other lines, `frame_ms_mean` and the like, leave the loading screen out: they begin with the game's own first picture, and a scene a script
+loads later is one long frame, as it was before the loading screen. So logs without `--perf-run` compare with older ones too.
+
+The program's log, and logcat on a phone, has the same as a sentence ("First picture after ..."), and a line for every load, later ones too:
+`Loaded main.scene in 1520 ms: 1234 assets in 45 steps, the longest 48 ms (reading); longest asset 21 ms, model a.glb; the run started in 6 ms`.
+One that could not start says `Could not start main.scene, loaded in ...` instead, beside the reason.
+`docs/evidence/m14-loading/tools/measure_pc.py` measures it. Headless runs and script tests load all at once and have none of this.
 
 ### What scripts cost
 
@@ -213,6 +288,13 @@ logs only with that in mind.
 
 `docs/MCP.md`, "What scripts cost", says how to read the numbers.
 
+## Script tests
+
+`engine_player --test [<project folder>]` plays the project's script tests, `Tests/*.test`, without a window and says what
+was not as expected: [SCRIPT_TESTS.md](SCRIPT_TESTS.md). It takes `--only <test file or name>` (repeatable) and
+`--results <file.json>` and nothing else. The exit code is 0 when all passed, 1 when one failed, 2 when a test has a mistake in
+it or could not be run. A pack has no tests and is refused.
+
 ## Headless
 
 `engine_player --headless [<project folder or .pak>]` plays a game with no window, no renderer and no wall clock, for a
@@ -230,6 +312,9 @@ the same JSON, byte for byte, on every run.
 | `--state-every <n>` | A state line every `n` ticks, and after the last; without it one line after the last tick |
 | `--capture <file.png>` | Draws one tick's frame, 1024 x 576, and saves it as a PNG. The frame is drawn into a window that is created hidden and never shown or focused, and read back from the renderer's own offscreen target. Needs `materials\` beside the exe and OpenGL 4.1; the state is the same with or without it |
 | `--capture-tick <n>` | The tick `--capture` draws; the last tick when not given |
+| `--capture-size <width>x<height>` | Another size for `--capture`, such as `1280x720`, or `1640x720` for a phone's shape (Milestone 14) |
+| `--capture-ui` | `--capture` also draws what the player draws over the game: its HUD and the list of what can be done (Milestone 14). Without it the picture is the scene alone, with the outline of what can be used |
+| `--capture-touch` | Instead of `--capture-ui`: what a phone draws over the game, its stick, buttons and pause button, for a screen 360 dp high, and no outline: `--capture-touch --capture-size 1640x720` (Milestone 14) |
 | `--user-dir <folder>` | A log there; without it a headless run writes nothing but its state and capture |
 
 `--game-log`, `--perf-log`, `--perf-run`, `--ui-map` and `--capture-dir` need a window and are refused with
@@ -277,6 +362,9 @@ tick 182: touch "Jump"              # the phone: JUMP tapped within the tick
 tick 184-188: touch "Fire" Reload   # fingers on two buttons on those ticks
 tick 190: stick move 0 0.5          # the touch stick half way forward, until the next stick statement
 tick 196: stick move 0 0            # the thumb lifted
+tick 197: tap 0.1 -0.2              # a tap on the open screen, a little right of its middle and below it
+tick 198: interact "sit"            # a finger on the button of that line of what can be done
+tick 200: interact leave            # and on the way out's
 ```
 
 - `hold`, `press` and `release` take one or more of the game's actions (its `input_action` names, or without any the
@@ -300,6 +388,21 @@ tick 196: stick move 0 0            # the thumb lifted
   through their dead zones, and sprinting at the rim forward, as on the phone. A single tick lasts until the next
   `stick` statement, a range ends after it; `stick move 0 0` lifts it. Both go through the game's input as the phone's
   touches do; on a tick the stick is down its axes are the stick's.
+- `use "<key>" <action>` (Milestone 14, slice 2b) has the character that is played do something with an object, by the object's key
+  (`INTERACT` in the scene) and the action's name in its object file: `tick 60: use "desk_drawer" open`. `as "<entity name>"` at
+  the end has another character do it. It takes one tick. One that is refused (`in_use`, `no_room`...) goes to stderr, and the run
+  goes on. A key no object has, an action it does not have or a name nobody has ends the run.
+- `interact` (Milestone 14, slice 2d) presses `Interact` for one tick (a game with input lines of its own must have that action, and `InteractNext` for `interact next`), so the marked line of what can be done is done, and `interact next`
+  presses `InteractNext`, which marks the next line: `tick 60: interact`. The same as `press Interact`, whatever key it is on. What
+  the list has is in the state (`target`, `offers`, `way_out`) and in `expect actor target is chair`.
+- `interact "<action>"` (slice 2e) is a finger on that line's own button on a phone, whatever is marked: the action's name, in quotes, of the thing that is the target, or `next_page` and `page_back` while something is read. `interact leave` is one on the way out's. Neither needs an input action.
+- `tap <right> <up>` (slice 2e) is a tap on the screen, away from every button: right and up of the picture's middle, in halves of its height, so `tap 0 1` is the middle of the upper edge whatever the shape. In a picture 720 pixels high
+  the pixel `x`, `y` is `(x - width / 2) / 360` and `(360 - y) / 360`. It takes one tick and is used only in a scene with things to use.
+- `expect ...` says what must be true, with the checks of a script test ([SCRIPT_TESTS.md](SCRIPT_TESTS.md), "What can be expected"),
+  also over a range of ticks and `within <n> ticks`: `tick 90: expect object "desk_drawer" drawer is open`. The first one that
+  is not met ends the run after that tick, writes that tick's state, says what was expected and what there was
+  (`input.txt: line 4: tick 90: expected object "desk_drawer" drawer is open; it was "closed"`), and the exit code is 1.
+  Unlike in a script test, an error in a script does not fail the run by itself: `tick 1-600: expect no error` does.
 - A mistake stops the run before it starts, with the file and its line: `input.txt: line 2: there is no action 'Fly':
   MoveForward, ...` (the game's names are listed).
 
@@ -317,6 +420,7 @@ same value; nothing in it is a time of day, a path or a timing.
 | `entities` | Every named entity in scene order: `id`, `name`, `parent`, its own `position`, `rotation` (x y z w) and `scale`, and its `world` position |
 | `scripts` | Each script instance: `entity`, `name`, `script`, `enabled`, and `properties`, each declared property with what `self` holds now (numbers, booleans, text, `[x,y,z]`, `[r,g,b,a]`, `{"entity":id}`, `{"asset":name}`) |
 | `animators` | Every animator posed now, in scene order (Milestone 11): `entity`, `name`, `state` (its animation graph's state or the one it fades into; `""` while a clip played by a script or the game holds it; `null` without a graph), `clip` (with a graph, the heaviest clip of that state) and its `time`, `fading_from` (the clip fading out, `""` for none) and `fade` (1 when not fading), and `parameters`, the graph's by name (numbers for floats, booleans for bools and triggers; `{}` without a graph) |
+| `interactions` | Only in a scene that has interactive objects (Milestone 14). `actors`, every character that has a character file, busy or not, and any other that does something or was last refused something: `entity`, `name`, `posture`, `body` and `hands` (each `null` or the `object`'s key, its `entity`, `action`, `step` (`approach`, `align`, `enter`, `loop`, `leave`), `ticks` in that step, `leaving`, and while something is read `page` and `pages`, the number shown and how many there are), `holding` (`left` and `right`, each `null` or the key of what is in that hand), their own `states`, and `refused` (`null`, or `why` and `text`). `objects`, all of them: `entity`, `name`, `key`, `states`, for a thing that can be carried `held_by` (`null` or the character's `entity`) and `lies_in` (`null` or the `key` of the object and its `place`), and `reserved`, what somebody is using: `what` (`point`, `state`, `part`), `name`, `actor`. What the player can do now: `target` (`null`, or its `entity` and `key`), `offers`, the list's lines (`entity`, whose line it is: the target's or that of a thing in the hand; `action`, `text`, `why_not`, `marked`), `way_out` (`null`, or its `text` and `marked`), and `suspended`, true while something switched choosing off. `remembered` (slice 3b): the names and texts `Interactions::remember()` would give now, of what differs from the scene as authored |
 | `script_error_count`, `script_errors` | How many script errors since the start, and the newest 64 with `script`, `line`, `message`, `callback`, `entity` and `text` (as the log's `script_error=` line) |
 | `issue_count`, `issues` | What the scene being played could not do (a ragdoll or clip that failed, a script's change that could not be made, a `load_scene` that could not load) and the limits it reached (the horde full, clip events dropped; once each, Milestone 12, fix F5): how many since the scene started, and the newest 64 |
 | `content_problems` | What the last tick's frame could not use from the content, sorted: a missing mesh, texture or material, an animator or emitter that cannot be used, an animator's graph that cannot be read or names a clip its model lacks (listed for as long as the animator keeps that graph), no primary camera, an entity physics could not give a body (`Physics: <name>: <why>`, such as a hull Box3D cannot make, with Box3D's reason, or a model that cannot be used; the first 32 by name, then `Physics: <n> more entities have no body`; Milestone 12, fix F3), more particles alive than a frame draws (`Effects: more than 200000 particles...`; fix F5). The same text as stderr's `Content:` lines, but there each problem is said once while it lasts, and here every line has all that last for that tick |
@@ -326,7 +430,7 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 
 ## The package
 
-**File > Package Project...** in the editor, or `engine_editor --package <project> <folder>`, writes:
+**File > Package Project...** in the editor, or `engine_editor --package <project> <folder> [--textures astc|bc|none]`, writes:
 
 | | |
 |---|---|
@@ -336,6 +440,31 @@ Strings are UTF-8; a byte that is not part of valid UTF-8 (from a script's text,
 | `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_2.dll` | Visual Studio's C++ runtime: the DLLs of it the player imports, as its import table names them |
 | `THIRD_PARTY_NOTICES.txt` | The licence of each library in the player, then the project's credits file (`credits` in `Game.project`) |
 | `PACKAGE_MANIFEST.txt` | Each file Package Project wrote, with its size and SHA-256 |
+
+**Compressed textures** (Milestone 14). A project with the line `textures compressed` in its `Game.project` is packed with textures
+in the graphics chip's own formats, which take a quarter to a ninth of the graphics memory and no main memory: the player reads each
+from the pack when it goes to the graphics card, and again when Android has taken the window away and given it back. A project
+without the line packs as it always did. `engine_editor --package <project> <folder> --textures astc|bc|none` says whose chip:
+`astc` for phones, which the APK build passes, `bc` for PCs, which it is without the switch, `none` to leave them as they are.
+
+A pack is for one kind of chip. On the other the player does not start, or `--capture` ends with exit code 1: "This game was packaged for
+phones: its textures are compressed as ASTC, which this graphics chip cannot draw. Package it again with --textures bc for a PC, or with
+--textures none." A phone shows it on a dark screen under "The game could not start". A headless run draws nothing, so it plays either. A single texture that is damaged, or missing from the pack, is shown
+white and named once in the log. While you edit and play in the editor nothing is compressed, so look at a game's package before you
+give it away: fine grain and smooth slopes of colour lose the most.
+
+| The picture is used as | Phone | PC |
+|---|---|---|
+| base colour, emissive | ASTC 6x6 | BC1, or BC3 where something is not opaque |
+| normal | ASTC 5x5 | BC5 |
+| occlusion, roughness, metal | ASTC 6x6 | BC1 |
+
+An image's `.meta`, or a model's for the pictures inside it, can say otherwise: `texture.compress = high` (4x4 on a phone: nearer to the
+original, and larger), `small` (8x8), `off` (packed as it is) or `auto`; `texture.compress_normals` with the same words for normal maps
+alone, `high` for shiny metal and for things held close; `texture.max_size = 1024` makes a longer side that long. On a PC `high` and `small`
+are `auto`. The pictures of object files' pages stay as they are drawn, since they are read. The same picture in ten models is packed once.
+The first packing encodes with all processor threads, at less than normal priority, and takes minutes for hundreds of large textures; the results stay in the
+project's `Saved/TextureCache`, so the next takes seconds. That folder can be deleted at any time and does not belong in Git.
 
 Every other DLL the player imports must be part of Windows: Package Project reads its import table, and refuses a player
 that needs one that is neither Windows' nor beside it, or a Debug player, whose runtime may not be shipped.
@@ -352,7 +481,8 @@ player give the same folder, byte for byte.
 `Engine/Player` holds three targets. `engine_player_core` is the game behind the menus without a window: the files from
 a pack or a folder, the screens and what each choice does to the run, the settings file and the log; `player_tests`
 drive it. It holds the headless runner too (`headless.h`: the input file, the tick loop and the state JSON), which
-`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
+`headless_tests` run in-process; `engine.player.headless_command_line` runs the program itself, `--capture` included.
+`script_test.h` reads and plays the script tests with it. `engine_play_frontend` is the HUD, the game's input and the UI map, on ImGui and GLFW, which the editor's Play
 uses too, so both show the same HUD and read the mouse the same way. `engine_player` is the program. Both run the game
 on `runtime::PlaySession`. The player finds its materials and its pack beside itself; no path from the build is
 compiled into it, and it does not link the packager.

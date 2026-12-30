@@ -3,8 +3,7 @@
 // drawn; a set that did not change writes nothing to the GPU.
 // The window is made and never shown. It needs OpenGL 4.1, as the hidden editor's and player's tests do.
 #include "engine/test/test.h"
-
-#include <windows.h>
+#include "renderer_stage.h"
 
 #include <engine/assets/importers.h>
 #include <engine/assets/skeleton.h>
@@ -34,104 +33,9 @@
 
 using namespace engine;
 using namespace engine::renderer;
+using namespace renderer_stage;
 
 namespace {
-constexpr unsigned width = 640, height = 360;
-using Pixels = std::vector<std::uint8_t>;
-
-struct HiddenWindow {
-	HWND window = nullptr;
-	HiddenWindow()
-	{
-		WNDCLASSEXW type{sizeof(type)};
-		type.style = CS_OWNDC;
-		type.lpfnWndProc = DefWindowProcW;
-		type.hInstance = GetModuleHandleW(nullptr);
-		type.lpszClassName = L"EngineInstancedDrawingTest";
-		RegisterClassExW(&type);
-		window = CreateWindowExW(0, type.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, int(width), int(height), nullptr, nullptr, type.hInstance, nullptr);
-	}
-	~HiddenWindow() { DestroyWindow(window); }
-};
-struct Gui {
-	Gui()
-	{
-		IMGUI_CHECKVERSION();
-		ImGui::CreateContext();
-		ImGui::GetIO().IniFilename = nullptr;
-	}
-	~Gui() { ImGui::DestroyContext(); }
-};
-WorldTransform to_world(const glm::dmat4& m)
-{
-	WorldTransform out;
-	std::copy_n(glm::value_ptr(m), 16, out.matrix.begin());
-	return out;
-}
-glm::dmat4 matrix(const Transform& t)
-{
-	return glm::translate(glm::dmat4(1), glm::dvec3(t.position.x, t.position.y, t.position.z)) *
-		glm::mat4_cast(glm::dquat(t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z)) * glm::scale(glm::dmat4(1), glm::dvec3(t.scale.x, t.scale.y, t.scale.z));
-}
-RenderCamera looking(const glm::dvec3& from, const glm::dvec3& at)
-{
-	RenderCamera camera;
-	camera.lens.far_plane = 300;
-	camera.lens.aspect_ratio = double(width) / height;
-	const auto view = glm::lookAtRH(from, at, glm::dvec3(0, 1, 0));
-	camera.view = to_world(view);
-	camera.world = to_world(glm::inverse(view));
-	camera.projection = to_world(glm::perspectiveRH_NO(camera.lens.vertical_fov_radians, camera.lens.aspect_ratio, camera.lens.near_plane, camera.lens.far_plane));
-	return camera;
-}
-
-struct Stage {
-	HiddenWindow window;
-	Gui gui;
-	ResourceRegistry registry;
-	DesktopRenderer renderer{window.window, GAMEENGINE_TEST_MATERIALS_DIR};
-	FrameSnapshot frame;
-	std::uint32_t next_asset = 0;
-
-	Stage()
-	{
-		renderer.resize_viewport(width, height);
-		frame.stamp = {1, 1, 1};
-		frame.show_grid = false;
-		// Ambient occlusion turns such a nudge into a patch at the picture's edge (7 in a block); one case has it on.
-		frame.environment.ambient_occlusion = false;
-		frame.camera = looking({0, 7, 16}, {0, 0, 0});
-		sun();
-		RenderObject ground{1, builtin_plane, builtin_lit, to_world(glm::scale(glm::dmat4(1), glm::dvec3(80, 1, 80))), {}, {}, {}};
-		ground.surface.linear_color = {0.4, 0.42, 0.38};
-		frame.objects.push_back(ground);
-	}
-	void sun(bool shadows = true)
-	{
-		const auto down = glm::normalize(glm::dvec3(-0.55, -0.7, -0.45));
-		frame.lights = {{900000, LightKind::Directional, {1, 0.96, 0.9}, 90000, 0, {}, {down.x, down.y, down.z}, 0, 0, shadows}};
-	}
-	void draw(int frames = 1)
-	{
-		for (int i = 0; i < frames; ++i) {
-			auto& io = ImGui::GetIO();
-			io.DisplaySize = {float(width), float(height)};
-			ImGui::NewFrame();
-			ImGui::Render();
-			++frame.stamp.frame;
-			for (int tries = 0; !renderer.render(frame, registry, ImGui::GetDrawData(), width, height) && tries < 500; ++tries) Sleep(2);
-		}
-	}
-	Pixels picture()
-	{
-		draw(3);
-		Pixels pixels;
-		for (int tries = 0; pixels.empty() && tries < 100; ++tries) pixels = renderer.readback_viewport();
-		return pixels;
-	}
-	assets::AssetId asset() { return assets::AssetId{++next_asset}; }
-};
-
 Transform place(double x, double y, double z, double turn = 0, Vec3 scale = {1, 1, 1})
 {
 	const auto q = glm::angleAxis(turn, glm::normalize(glm::dvec3(0.3, 1, 0.2)));
@@ -172,54 +76,6 @@ std::vector<RenderObject> entities_of(const RenderObject& set)
 		out.push_back(piece);
 	});
 	return out;
-}
-struct Difference {
-	std::size_t pixels = 0; // That differ by more than 6 of 255 in a channel.
-	int most = 0;
-	double block = 0;       // The most a block of 8 x 8 pixels differs by on average, in a channel.
-};
-Difference compare(const Pixels& a, const Pixels& b)
-{
-	Difference out;
-	if (a.size() != b.size() || a.empty()) return {width * height, 255, 255};
-	for (std::size_t p = 0; p < a.size(); p += 4) {
-		int most = 0;
-		for (std::size_t c = 0; c < 3; ++c) most = std::max(most, std::abs(int(a[p + c]) - int(b[p + c])));
-		out.pixels += most > 6;
-		out.most = std::max(out.most, most);
-	}
-	for (std::size_t y = 0; y + 8 <= height; y += 8)
-		for (std::size_t x = 0; x + 8 <= width; x += 8)
-			for (std::size_t c = 0; c < 3; ++c) {
-				int sum = 0;
-				for (std::size_t k = 0; k < 64; ++k) {
-					const auto at = ((y + k / 8) * width + x + k % 8) * 4 + c;
-					sum += int(a[at]) - int(b[at]);
-				}
-				out.block = std::max(out.block, std::abs(sum) / 64.0);
-			}
-	return out;
-}
-// For looking at, when GAMEENGINE_TEST_CAPTURES names a folder.
-void keep(const std::string& name, const Pixels& pixels)
-{
-	std::string folder(1024, '\0');
-	const auto length = GetEnvironmentVariableA("GAMEENGINE_TEST_CAPTURES", folder.data(), DWORD(folder.size()));
-	if (!length || length >= folder.size() || pixels.empty()) return;
-	folder.resize(length);
-	std::ofstream out(std::filesystem::path(folder) / (name + ".ppm"), std::ios::binary);
-	out << "P6\n" << width << ' ' << height << "\n255\n";
-	for (std::size_t p = 0; p < pixels.size(); p += 4) out.write(reinterpret_cast<const char*>(pixels.data() + p), 3);
-}
-// The same picture, but for rounding and the renderer's own noise. Two pictures of the same entities differ in up to 200
-// pixels here (2,350 with the sharp textures below), each alone, and in a block by 1.6 at most; entities moved by a few
-// millionths differ in as many, and in a block by up to 5. Where a piece, its shadow or its shading is another, blocks
-// differ by far more. `allowed` of 230,400 pixels. With GAMEENGINE_TEST_NOISE set, same_picture measures and prints both
-// (docs/evidence/m12-instances/slice2b/picture_noise.txt).
-bool same(const Difference& found, std::size_t allowed = 400, double block = 4) { return found.pixels <= allowed && found.block < block; }
-std::string text(const Difference& found)
-{
-	return std::to_string(found.pixels) + " pixels differ, by at most " + std::to_string(found.most) + ", a block by at most " + std::to_string(found.block);
 }
 // Draws the objects as sets, then as entities, and wants the same picture.
 void same_picture(Stage& stage, const std::string& name, const std::vector<RenderObject>& sets, std::size_t allowed = 400, double block = 4)
@@ -272,6 +128,40 @@ TextureHandle texture(Stage& stage, bool srgb, const auto& pixel)
 		for (int x = 0; x < 64; ++x)
 			for (const int value : std::array<int, 4>(pixel(x, y))) data->pixels.push_back(std::uint8_t(value));
 	return stage.registry.texture(stage.asset(), 1, data);
+}
+// A page that is a picture (Milestone 14, slice 3b): ready at once, kept through frames that do not show it in the scene, and given
+// back when another is asked for or none.
+ENGINE_TEST(a_picture_for_the_screen_is_kept_until_another)
+{
+	Stage stage;
+	const auto one = texture(stage, true, [](int, int) { return std::array{200, 40, 40, 255}; }), two = texture(stage, true, [](int, int) { return std::array{40, 200, 40, 255}; });
+	const auto shown = stage.renderer.ui_picture(one, stage.registry);
+	ENGINE_CHECK(shown.texture != 0 && shown.width == 64 && shown.height == 64);
+	const auto draw = [&](const DesktopRenderer::UiPicture& picture) {
+		auto& io = ImGui::GetIO();
+		io.DisplaySize = {float(width), float(height)};
+		ImGui::NewFrame();
+		ImGui::GetForegroundDrawList()->AddImage(ImTextureRef(ImTextureID(picture.texture)), {10, 10}, {100, 100});
+		ImGui::Render();
+		++stage.frame.stamp.frame;
+		for (int tries = 0; !stage.renderer.render(stage.frame, stage.registry, ImGui::GetDrawData(), width, height) && tries < 500; ++tries) Sleep(2);
+	};
+	for (int i = 0; i < 6; ++i) {
+		const auto again = stage.renderer.ui_picture(one, stage.registry);
+		ENGINE_CHECK_EQ(again.texture, shown.texture);
+		draw(again);
+	}
+	for (int i = 0; i < 6; ++i) {
+		const auto other = stage.renderer.ui_picture(two, stage.registry);
+		ENGINE_CHECK(other.texture != 0);
+		draw(other);
+	}
+	const auto none = stage.renderer.ui_picture({}, stage.registry);
+	ENGINE_CHECK_EQ(none.texture, std::uint64_t{0});
+	const auto held = stage.renderer.stats().texture_bytes;
+	stage.draw(4);
+	ENGINE_CHECK(held > 0);
+	ENGINE_CHECK_EQ(stage.renderer.stats().texture_bytes, std::size_t{0});
 }
 // The stage's last object, a set, as a renderer that never saw it draws it: the set is gone for two frames, and comes back.
 Pixels drawn_anew(Stage& stage)
@@ -1257,4 +1147,183 @@ ENGINE_TEST(sets_with_levels_follow_edits_marks_and_their_look)
 	stage.draw(3);
 	ENGINE_CHECK_EQ(stage.renderer.stats().instance_renderables, std::size_t(0));
 	ENGINE_CHECK_EQ(stage.renderer.stats().instance_triangles, std::uint64_t(0));
+}
+
+// Milestone 14, slice 0: the bytes the renderer counts are the sizes worked out by hand here, by kind; an image used as a
+// colour and as data is there twice; the largest come first; and what goes takes its bytes with it.
+ENGINE_TEST(the_bytes_counted_are_those_worked_out_by_hand)
+{
+	Stage stage;
+	stage.draw(2);
+	const auto before = stage.renderer.stats();
+	ENGINE_CHECK_EQ(before.texture_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(before.mesh_bytes, std::size_t(0));
+	// The viewport and the outline's mask, each 4 bytes of colour and 4 of depth a pixel; the preview's 256 x 256 the
+	// same; the thumbnails' depth of 128 x 128.
+	constexpr std::size_t targets = 640 * 360 * (4 + 4) * 2 + 256 * 256 * (4 + 4) + 128 * 128 * 4;
+	ENGINE_CHECK_EQ(before.target_bytes, targets);
+	ENGINE_CHECK(before.other_bytes > 512 * 512 * 4 * 6); // The sky's cube alone.
+
+	const auto image = [](std::uint32_t w, std::uint32_t h) {
+		return std::make_shared<const assets::TextureData>(assets::TextureData{w, h, assets::TextureFormat::Rgba8, true, std::vector<std::uint8_t>(std::size_t(w) * h * 4, 200)});
+	};
+	// 256 x 256 with its mips: 65536 + 16384 + 4096 + 1024 + 256 + 64 + 16 + 4 + 1 texels of 4 bytes. 64 x 16: 1024 + 256 + 64 +
+	// 16 (8 x 2) + 4 (4 x 1) + 2 + 1.
+	constexpr std::size_t square = 87381 * 4, strip = 1367 * 4;
+	// A triangle and a second level of detail are 3 vertices of 52 bytes and 6 indices of 4; with a 64 x 16 image inside it.
+	auto model = std::make_shared<assets::MeshData>();
+	model->vertices.resize(3);
+	model->vertices[1].position = {1, 0, 0};
+	model->vertices[2].position = {0, 1, 0};
+	for (auto& v : model->vertices) v.normal = {0, 0, 1};
+	model->indices = {0, 1, 2};
+	model->bounds = {{0, 0, 0}, {1, 1, 0}};
+	model->images.push_back(image(64, 16));
+	assets::SubMesh whole;
+	whole.index_count = 3;
+	whole.material.image = 0;
+	model->submeshes.push_back(whole);
+	model->levels.push_back({{0, 1, 2}, {{0, 3}}, 0.01f});
+	constexpr std::size_t geometry = 3 * 52 + 6 * 4;
+
+	const auto model_id = stage.asset(), once_id = stage.asset(), twice_id = stage.asset();
+	const auto mesh = stage.registry.mesh(model_id, 1, model);
+	const auto once = stage.registry.texture(once_id, 1, image(256, 256)), twice = stage.registry.texture(twice_id, 1, image(256, 256));
+	MaterialDesc material;
+	material.base_color_map = twice;
+	material.normal_map = once;
+	material.occlusion_map = twice; // Data now, so a second copy.
+	material.metallic_roughness_map = twice;
+	const auto handle = stage.registry.material(stage.asset(), material);
+	stage.frame.objects.push_back({2, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.push_back({3, builtin_cube, handle, to_world(glm::translate(glm::dmat4(1), glm::dvec3(3, 1, 0))), {}, {}, {}});
+	stage.draw(2);
+	const auto held = stage.renderer.stats();
+	ENGINE_CHECK_EQ(held.texture_bytes, 3 * square + strip);
+	ENGINE_CHECK_EQ(held.mesh_bytes, geometry);
+	ENGINE_CHECK_EQ(held.target_bytes, targets);
+	ENGINE_CHECK_EQ(held.other_bytes, before.other_bytes);
+	ENGINE_CHECK_EQ(held.gpu_bytes(), 3 * square + strip + geometry + targets + before.other_bytes);
+	const auto largest = stage.renderer.largest_assets(stage.registry, 10);
+	ENGINE_REQUIRE(largest.size() == 3);
+	ENGINE_CHECK(largest[0].id == twice_id && largest[0].bytes == 2 * square && largest[0].type == assets::AssetType::Texture);
+	ENGINE_CHECK(largest[1].id == once_id && largest[1].bytes == square);
+	ENGINE_CHECK(largest[2].id == model_id && largest[2].bytes == geometry + strip && largest[2].type == assets::AssetType::Mesh);
+	ENGINE_CHECK_EQ(stage.renderer.largest_assets(stage.registry, 1).size(), std::size_t(1));
+	// Decoded, in main memory: 48 bytes a vertex, and no mips.
+	assets::HeldBytes decoded;
+	stage.registry.count_held(decoded);
+	stage.registry.count_held(decoded); // Counted once, whoever holds it.
+	ENGINE_CHECK_EQ(decoded.textures, std::size_t(2 * 256 * 256 * 4 + 64 * 16 * 4));
+	ENGINE_CHECK_EQ(decoded.meshes, 3 * sizeof(assets::MeshVertex) + 6 * 4 + sizeof(assets::SubMesh) + sizeof(assets::IndexRange));
+
+	// A placed set of it: 5 placements take a row of 15 texels of 16 bytes, and its list a row of 1024 of 4.
+	auto placements = std::vector<Transform>(5);
+	for (std::size_t i = 0; i < placements.size(); ++i) placements[i].position.x = double(i);
+	stage.frame.objects.push_back({4, builtin_cube, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.back().instances = std::make_shared<const InstanceSet>(InstanceSet{InstanceList(placements), true});
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, before.other_bytes + 15 * 16 + 1024 * 4);
+
+	stage.frame.objects.resize(1);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().texture_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, std::size_t(0));
+	stage.renderer.resize_viewport(320, 180);
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets - (640 * 360 - 320 * 180) * 16);
+}
+
+// The kinds the case above has not: a skinned model, its copy at rest for a set, a crowd with its baked animation, particles.
+ENGINE_TEST(the_bytes_of_skins_crowds_and_particles_are_counted_too)
+{
+	Stage stage;
+	stage.draw(2);
+	const auto before = stage.renderer.stats();
+	const auto post = bent_post(); // 40 vertices, 96 indices.
+	const auto id = stage.asset();
+	const auto mesh = stage.registry.mesh(id, 1, post);
+	// A vertex is 52 bytes, and 24 more for its four bones (2 bytes each) and weights (4 each).
+	constexpr std::size_t skinned = 40 * (52 + 24) + 96 * 4, at_rest = 40 * 52 + 96 * 4;
+	stage.frame.objects.push_back({2, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, before.other_bytes);
+
+	// In a set it is drawn as it rests, from a second copy without bones; the set's own textures are as in the case above.
+	stage.frame.objects.push_back(set_of({3, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}}, {place(2, 0, 0), place(4, 0, 0)}));
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned + at_rest);
+	const auto largest = stage.renderer.largest_assets(stage.registry, 10);
+	ENGINE_REQUIRE(largest.size() == 1);
+	ENGINE_CHECK(largest[0].id == id && largest[0].bytes == skinned + at_rest);
+	stage.frame.objects.pop_back();
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, skinned);
+	const auto without = stage.renderer.stats().other_bytes; // The sets' shared list keeps its row.
+
+	// Two baked frames of 40 vertices: a position of 8 bytes and a normal of 4 each. The crowd's places: 64 at the least, of 64 bytes.
+	auto baked = std::make_shared<VertexAnimation>();
+	baked->id = 77;
+	baked->vertex_count = baked->width = 40;
+	baked->rows_per_frame = 1;
+	baked->frames = 2;
+	baked->positions.resize(2 * 40 * 4);
+	baked->normals.resize(2 * 40 * 4);
+	auto crowd = std::make_shared<Crowd>();
+	crowd->animation = baked;
+	crowd->instances.resize(3);
+	stage.frame.objects.push_back({4, mesh, builtin_lit, to_world(glm::dmat4(1)), {}, {}, {}});
+	stage.frame.objects.back().crowd = crowd;
+	stage.draw(2);
+	constexpr std::size_t crowded = 2 * 40 * (8 + 4) + 64 * 64;
+	ENGINE_CHECK_EQ(stage.renderer.stats().crowds, std::size_t(1));
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without + crowded);
+
+	// Particles have room for 64 at the least: 4 corners of 36 bytes and 6 indices of 4 each.
+	RenderParticles sparks;
+	sparks.key = 5;
+	sparks.particles.resize(3);
+	for (auto& p : sparks.particles) p.size = 0.1f;
+	stage.frame.particles.push_back(sparks);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without + crowded + 64 * (4 * 36 + 6 * 4));
+
+	stage.frame.particles.clear();
+	stage.frame.objects.resize(1);
+	stage.draw(2);
+	ENGINE_CHECK_EQ(stage.renderer.stats().mesh_bytes, std::size_t(0));
+	ENGINE_CHECK_EQ(stage.renderer.stats().other_bytes, without);
+}
+
+// The pictures timed offscreen take time and leave the renderer as it was: the next picture is the same.
+ENGINE_TEST(pictures_are_timed_offscreen_and_change_nothing)
+{
+	Stage stage;
+	for (int i = 0; i < 20; ++i)
+		stage.frame.objects.push_back({EntityId(10 + i), builtin_sphere, builtin_lit, to_world(glm::translate(glm::dmat4(1), glm::dvec3(i - 10, 1, i % 5))), {}, {}, {}});
+	const auto before = stage.picture();
+	const auto time = [&](const FrameSnapshot& frame, PicturePart part, unsigned count) {
+		ImGui::NewFrame();
+		ImGui::Render();
+		return stage.renderer.time_pictures(frame, stage.registry, ImGui::GetDrawData(), width, height, part, count);
+	};
+	auto outlined = stage.frame;
+	outlined.objects.back().outline = Outline::Primary;
+	for (const auto part : {PicturePart::Scene, PicturePart::Whole})
+		for (const auto* frame : {&stage.frame, &outlined}) {
+			const auto batch = time(*frame, part, 8);
+			ENGINE_CHECK(batch.seconds > 0);
+			ENGINE_CHECK(batch.thread_seconds >= 0);
+		}
+	const auto none = time(stage.frame, PicturePart::Whole, 0);
+	ENGINE_CHECK_EQ(none.seconds, 0.0);
+	// Its own targets are counted: 8 bytes of colour and 4 of depth a pixel, and the window's 4. They go when the timing ends.
+	constexpr std::size_t targets = 640 * 360 * 16 + 256 * 256 * 8 + 128 * 128 * 4;
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets + 640 * 360 * 16);
+	stage.renderer.end_timing();
+	ENGINE_CHECK_EQ(stage.renderer.stats().target_bytes, targets);
+	ENGINE_CHECK(same(compare(before, stage.picture()), 600));
+	const auto formats = describe(stage.renderer.texture_formats());
+	printf("%s\n", formats.c_str());
+	ENGINE_CHECK(formats.starts_with("ASTC "));
 }

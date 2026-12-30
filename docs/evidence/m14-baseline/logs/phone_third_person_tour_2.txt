@@ -1,0 +1,28 @@
+# phone_third_person_tour_2: tour, thirdperson, autopilot 1
+# before: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1321 MiB
+# in front at the end: com.gameengine.thirdperson
+# the first line after Play left out: 6 lines: mean 59.9 fps, lowest 59.8, slowest frame 22 ms, ticks 600 to 600, GPU 16 to 17 ms, agents 0 to 0
+# after: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1094, 691] MHz; MemAvailable 1158 MiB
+--------- beginning of main
+12-27 11:41:18.487 28740 28797 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot
+12-27 11:41:18.726 28740 28797 I GameEngine: Opened Third Person 0.1, scene Scenes/level.scene, its run started in 238 ms
+12-27 11:41:18.870 28740 28797 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:41:18.870 28740 28797 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 11:41:18.870 28740 28797 I GameEngine: The autopilot pressed Play
+12-27 11:41:21.001 28740 28797 I GameEngine: First frame after 2527 ms, 1640x720
+12-27 11:41:21.001 28740 28797 I GameEngine: The system bars are hidden
+12-27 11:41:28.872 28740 28797 I GameEngine: 46.1 fps; ms a frame: update 0.7, ui 1.5, build 3.3, render 7.8, slowest frame 198; 478 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.7 ms
+12-27 11:41:28.873 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:41:28.873 28740 28797 I GameEngine: memory, largest: 0.8 MiB models/Mannequin.glb, 0.0 MiB models/rock.obj
+12-27 11:41:38.873 28740 28797 I GameEngine: 59.9 fps; ms a frame: update 0.7, ui 1.6, build 3.3, render 3.2, slowest frame 21; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.5 ms
+12-27 11:41:38.873 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:41:48.875 28740 28797 I GameEngine: 59.8 fps; ms a frame: update 0.7, ui 1.6, build 3.4, render 3.3, slowest frame 20; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.7 ms
+12-27 11:41:48.875 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:41:58.877 28740 28797 I GameEngine: 59.9 fps; ms a frame: update 0.6, ui 1.5, build 3.2, render 3.1, slowest frame 22; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 17.2 ms
+12-27 11:41:58.878 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:42:08.879 28740 28797 I GameEngine: 59.9 fps; ms a frame: update 0.7, ui 1.6, build 3.4, render 3.2, slowest frame 20; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.6 ms
+12-27 11:42:08.880 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:42:18.881 28740 28797 I GameEngine: 59.8 fps; ms a frame: update 0.7, ui 1.6, build 3.4, render 3.2, slowest frame 22; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.8 ms
+12-27 11:42:18.881 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB
+12-27 11:42:28.882 28740 28797 I GameEngine: 59.9 fps; ms a frame: update 0.7, ui 1.6, build 3.4, render 3.3, slowest frame 21; 600 ticks in 10.0 s; 0 agents; last frame: 28 renderables, 0 instances drawn, GPU 16.3 ms
+12-27 11:42:28.882 28740 28797 I GameEngine: memory: GPU 20.5 MiB: textures 0.0, meshes 0.8, targets 7.0, other 12.7; decoded assets 6.4 MiB

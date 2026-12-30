@@ -111,6 +111,7 @@ ScriptWorld::ScriptWorld(Scene& scene, commands::CommandBus& bus, physics::Scene
 	runtime_ = std::make_unique<ScriptRuntime>(setup_.loader, setup_.limits, setup_.random_seed, this);
 	if (setup_.record) runtime_->record(true, setup_.record_clock);
 	if (setup_.keep_texts) runtime_->keep_texts();
+	if (setup_.interactions) setup_.interactions->keep_events();
 }
 
 ScriptWorld::~ScriptWorld() = default;
@@ -136,6 +137,8 @@ void ScriptWorld::set_input(const gameplay::InputFrame& input)
 	// added up over the frames that ran no tick.
 	input_.merge_later(input);
 }
+
+void ScriptWorld::take_out_input(std::string_view action) { input_.take_out(action); }
 
 void ScriptWorld::pre_physics()
 {
@@ -202,6 +205,17 @@ void ScriptWorld::post_physics(std::span<const gameplay::AnimationNotice> notice
 		if (!runtime_->has_instance(notice.entity)) continue;
 		deliver(notice.entity, "on_clip_event", {notice.name, from_physics(notice.point)});
 	}
+	// What the things of the scene had done to them, in the order it came. What these callbacks and late_tick cause comes with
+	// the next tick's: two things that change each other never keep a tick from ending.
+	if (setup_.interactions)
+		for (auto& event : setup_.interactions->take_events()) {
+			if (!exists(event.object) || !runtime_->has_instance(event.object)) continue;
+			using What = gameplay::InteractionEvent::What;
+			if (event.what == What::State)
+				deliver(event.object, "on_object_state", {std::move(event.name), std::move(event.value), std::move(event.before)});
+			else
+				deliver(event.object, "on_interact", {std::move(event.name), std::string(gameplay::to_string(event.what)), EntityRef{event.actor}});
+		}
 	const Value dt[] = {dt_};
 	runtime_->call("late_tick", dt);
 	apply();
@@ -232,7 +246,7 @@ void ScriptWorld::deliver(EntityId entity, std::string callback, std::vector<Val
 	} else if (!deferred_overflowed_) {
 		deferred_overflowed_ = true;
 		issues_.push_back("Scripts ran over their budget for many ticks running: more than "
-			+ std::to_string(max_deferred_events) + " events (on_hit, on_damage, on_death...) waited, and the later ones were dropped");
+			+ std::to_string(max_deferred_events) + " events (on_hit, on_damage, on_interact...) waited, and the later ones were dropped");
 	}
 }
 
@@ -244,16 +258,29 @@ void ScriptWorld::apply()
 	moves.reserve(moved_.size());
 	for (const auto& [id, transform] : moved_)
 		if (scene_.native(id) && !destroyed_.contains(id)) moves.emplace_back(commands::SetTransform{id, transform});
-	for (const EntityId id : destroyed_)
-		if (scene_.native(id)) removals.emplace_back(commands::DeleteEntity{id});
 	moved_.clear();
-	destroyed_.clear();
-	for (const auto* batch : {&moves, &removals})
+	const auto going = std::exchange(destroyed_, {});
+	for (const auto* batch : {&moves, &removals}) {
+		if (batch == &removals) {
+			if (setup_.removing)
+				for (const EntityId id : going)
+					if (scene_.native(id)) setup_.removing(id);
+			// A delete takes what is under it along, and one for an entity that has gone fails the whole batch: only the topmost are
+			// sent. Looked up now: what a character held has just been laid down, out from under them.
+			const auto goes_with_another = [&](EntityId id) {
+				for (EntityId up = parent(id); up; up = parent(up))
+					if (going.contains(up)) return true;
+				return false;
+			};
+			for (const EntityId id : going)
+				if (scene_.native(id) && !goes_with_another(id)) removals.emplace_back(commands::DeleteEntity{id});
+		}
 		for (std::size_t first = 0; first < batch->size(); first += commands::CommandBus::max_transaction) {
 			const std::size_t count = std::min(batch->size() - first, commands::CommandBus::max_transaction);
 			if (auto done = bus_.execute(script_context, bus_.revision(), std::span<const commands::Command>(batch->data() + first, count)); !done)
 				issues_.push_back("A script's change could not be made: " + done.error().message);
 		}
+	}
 }
 
 void ScriptWorld::forget_gone()
@@ -394,7 +421,7 @@ EntityId ScriptWorld::spawn(EntityId original, const Vector3& position, const Qu
 {
 	// What scripts changed first, so the copy is of the entity as they see it.
 	apply();
-	auto copied = bus_.execute(script_context, bus_.revision(), commands::Command(commands::DuplicateEntity{original, ""}));
+	auto copied = bus_.execute(script_context, bus_.revision(), commands::Command(commands::DuplicateEntity{original, "", false}));
 	if (!copied) throw std::runtime_error("cannot copy entity " + std::to_string(original) + ": " + copied.error().message);
 	const EntityId copy = copied.value().created.front();
 	auto placed = record(copy)->transform;
@@ -410,10 +437,13 @@ EntityId ScriptWorld::spawn(EntityId original, const Vector3& position, const Qu
 
 void ScriptWorld::destroy(EntityId entity)
 {
-	// With what is under it, as the scene deletes a subtree.
+	// With what is under it, as the scene deletes a subtree; but what a character holds, a child of theirs meanwhile, is laid down.
 	std::vector<EntityId> going{entity};
-	for (std::size_t i = 0; i < going.size(); ++i)
-		for (const EntityId child : children(going[i])) going.push_back(child);
+	for (std::size_t i = 0; i < going.size(); ++i) {
+		const auto holding = setup_.interactions ? setup_.interactions->actor(going[i]).holding : std::array<EntityId, 2>{};
+		for (const EntityId child : children(going[i]))
+			if (std::ranges::find(holding, child) == holding.end()) going.push_back(child);
+	}
 	for (const EntityId id : going) {
 		moved_.erase(id);
 		destroyed_.insert(id);
@@ -707,6 +737,150 @@ Vector3 ScriptWorld::camera_position() const
 	if (state.started) return {state.position.x, state.position.y, state.position.z};
 	return world_position(game_->third_person_camera_entity());
 }
+
+// ---- Interactions (Milestone 14, slice 4) ----
+
+namespace {
+template <class Items, class Name>
+std::string listed(const Items& items, Name name, const char* last = " and ")
+{
+	std::string text;
+	for (std::size_t i = 0; i < items.size(); ++i) text += (i == 0 ? "" : i + 1 == items.size() ? last : ", ") + std::string(name(items[i]));
+	return text;
+}
+} // namespace
+
+const assets::ObjectData& ScriptWorld::object_file(EntityId entity)
+{
+	if (setup_.interactions) setup_.interactions->refresh();
+	const auto data = setup_.interactions ? setup_.interactions->data(entity) : nullptr;
+	if (data) return *data; // The thing keeps it.
+	const auto view = scene_.view(entity);
+	if (view && view->get<InteractComponent>())
+		throw std::runtime_error("the object file of '" + name(entity) + "' could not be read: the run's problems say why");
+	throw std::runtime_error("'" + name(entity) + "' is not an interactive object: its entity needs an INTERACT record that names an .object file (docs/INTERACTIONS.md in the engine's folder, or the MCP guide's topic interactions)");
+}
+
+void ScriptWorld::check_character(EntityId actor) const
+{
+	if (game_ && game_->character_status(actor)) return;
+	const auto found = record(actor);
+	if (game_ && found)
+		for (const auto& behavior : found->components.behaviors)
+			if (behavior.type == "player" || behavior.type == "character_mover") return; // It is one, and cannot do anything now.
+	throw std::runtime_error("'" + name(actor) + "' is no character that can do anything: give it a character_mover or player behavior, or pass engine.game.controlled()");
+}
+
+void ScriptWorld::check_request(EntityId actor, EntityId object, std::string_view action)
+{
+	check_character(actor);
+	const auto& data = object_file(object);
+	if (data.action(action)) return;
+	throw std::runtime_error("'" + name(object) + "' has no action '" + std::string(action) + "'" +
+		(data.actions.empty() ? std::string(": its file has none") : (data.actions.size() == 1 ? "; it has " : "; its actions are ") + listed(data.actions, [](const auto& a) { return a.id; })));
+}
+
+InteractAnswer ScriptWorld::reply(EntityId actor, EntityId object, std::string_view action, const gameplay::InteractionAnswer& answer) const
+{
+	if (answer) return {};
+	return {false, gameplay::to_string(answer.refusal), setup_.interactions->explain(actor, object, action, answer)};
+}
+
+InteractAnswer ScriptWorld::interact_can(EntityId actor, EntityId object, std::string_view action)
+{
+	apply(); // What scripts moved and destroyed counts.
+	check_request(actor, object, action);
+	return reply(actor, object, action, setup_.interactions->can(actor, object, action));
+}
+InteractAnswer ScriptWorld::interact_use(EntityId actor, EntityId object, std::string_view action)
+{
+	apply();
+	check_request(actor, object, action);
+	return reply(actor, object, action, setup_.interactions->use(actor, object, action));
+}
+bool ScriptWorld::interact_cancel(EntityId actor)
+{
+	check_character(actor);
+	apply();
+	return setup_.interactions && setup_.interactions->cancel(actor);
+}
+std::optional<InteractNow> ScriptWorld::interact_current(EntityId actor, std::string_view channel)
+{
+	if (!channel.empty() && channel != "body" && channel != "hands")
+		throw std::runtime_error("engine.interact.current takes \"body\" or \"hands\", or neither for what was begun last: '" + std::string(channel) + "' is not one");
+	check_character(actor);
+	if (!setup_.interactions) return std::nullopt;
+	const auto now = setup_.interactions->actor(actor);
+	const bool hands = channel.empty() ? now.hands.object && now.hands.request > now.body.request : channel == "hands";
+	const auto& does = hands ? now.hands : now.body;
+	if (!does.object || does.step == gameplay::InteractionStep::None) return std::nullopt;
+	return InteractNow{exists(does.object) ? does.object : 0, does.action, gameplay::to_string(does.step), now.posture, does.leaving};
+}
+EntityId ScriptWorld::interact_target() const
+{
+	const EntityId target = setup_.chooser ? setup_.chooser->offer().target : 0;
+	return exists(target) ? target : 0;
+}
+EntityId ScriptWorld::interact_held(EntityId actor, std::string_view hand)
+{
+	if (!hand.empty() && hand != "left" && hand != "right")
+		throw std::runtime_error("engine.interact.held takes \"left\" or \"right\", or neither for what was taken last: '" + std::string(hand) + "' is not one");
+	check_character(actor);
+	if (!setup_.interactions) return 0;
+	const auto holding = setup_.interactions->actor(actor).holding;
+	EntityId thing = hand == "left" ? holding[0] : hand == "right" ? holding[1] : 0;
+	if (hand.empty()) {
+		std::uint64_t last = 0;
+		for (const EntityId one : holding)
+			if (const auto by = one ? setup_.interactions->held(one) : std::nullopt; by && by->serial >= last) {
+				last = by->serial;
+				thing = one;
+			}
+	}
+	return exists(thing) ? thing : 0;
+}
+void ScriptWorld::interact_suspend(std::string_view reason)
+{
+	if (reason.empty()) throw std::runtime_error("engine.interact.suspend needs a reason, such as \"talking\": resume takes the same one back");
+	if (setup_.chooser) setup_.chooser->suspend(reason);
+}
+void ScriptWorld::interact_resume(std::string_view reason)
+{
+	if (reason.empty()) throw std::runtime_error("engine.interact.resume needs the reason that suspend was given");
+	if (setup_.chooser) setup_.chooser->resume(reason);
+}
+EntityId ScriptWorld::interact_find(std::string_view key)
+{
+	if (!setup_.interactions || key.empty()) return 0;
+	setup_.interactions->refresh();
+	const EntityId found = setup_.interactions->find(key);
+	return exists(found) ? found : 0;
+}
+namespace {
+[[noreturn]] void no_such_state(const std::string& whose, const assets::ObjectData& data, std::string_view state)
+{
+	throw std::runtime_error("'" + whose + "' has no state '" + std::string(state) + "'" +
+		(data.states.empty() ? std::string(": its file has none") : (data.states.size() == 1 ? "; it has " : "; its states are ") + listed(data.states, [](const auto& s) { return s.name; })));
+}
+} // namespace
+std::string ScriptWorld::object_state(EntityId entity, std::string_view name)
+{
+	const auto& data = object_file(entity);
+	auto value = setup_.interactions->state(entity, name);
+	if (!value) no_such_state(this->name(entity), data, name);
+	return std::move(*value);
+}
+void ScriptWorld::set_object_state(EntityId entity, std::string_view name, std::string_view value, bool at_once)
+{
+	apply();
+	const auto& data = object_file(entity);
+	const auto* state = data.state(name);
+	if (!state) no_such_state(this->name(entity), data, name);
+	if (!setup_.interactions->set_state(entity, name, value, at_once))
+		throw std::runtime_error("the state '" + std::string(name) + "' of '" + this->name(entity) + "' is never '" + std::string(value) + "': it is " +
+			listed(state->values, [](const auto& v) { return v; }, " or "));
+}
+
 void ScriptWorld::announce(std::string_view message) { game().announce(message); }
 void ScriptWorld::damage(EntityId entity, double amount, const Vector3& point) { game().damage(entity, amount, to_physics(point)); }
 std::optional<double> ScriptWorld::health(EntityId entity) const { return game_ ? game_->health(entity) : std::nullopt; }
@@ -726,6 +900,12 @@ std::vector<EntityId> ScriptWorld::targets() const
 	return standing;
 }
 EntityId ScriptWorld::player() const { return game_ ? game_->player() : 0; }
+EntityId ScriptWorld::controlled() const
+{
+	// 0 (nil in Lua) once a script has destroyed it, too.
+	const EntityId entity = game_ ? game_->controlled() : 0;
+	return exists(entity) ? entity : 0;
+}
 std::string ScriptWorld::phase() const { return game_ ? gameplay::to_string(game_->phase()) : "none"; }
 void ScriptWorld::win() { game().win(); }
 void ScriptWorld::lose() { game().lose(); }

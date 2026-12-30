@@ -1,8 +1,9 @@
 #include <engine/runtime/play_session.h>
+#include "clip_names.h"
+#include "interaction_figures.h"
 #include "matrix_tools.h"
 #include <engine/assets/importers.h>
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
@@ -13,9 +14,6 @@ using detail::widen;
 namespace {
 const commands::Context play_context{"play-session", 3};
 const commands::Context physics_context{"physics", 3};
-bool names(std::string_view clip, std::string_view part) {
-    return !std::ranges::search(clip, part, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }).empty();
-}
 }
 
 SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
@@ -29,6 +27,10 @@ SimulationTiming SimulationTiming::since(const SimulationTiming &before) const {
     out.scripts = scripts - before.scripts;
     out.horde = horde - before.horde;
     out.horde_navigation = horde_navigation - before.horde_navigation;
+    out.interactions = interactions - before.interactions;
+    out.interaction_figures = interaction_figures - before.interaction_figures;
+    out.interactions_over_pc = interactions_over_pc - before.interactions_over_pc;
+    out.interactions_over_phone = interactions_over_phone - before.interactions_over_phone;
     out.slow_updates = slow_updates - before.slow_updates;
     out.dropped = dropped - before.dropped;
     return out;
@@ -39,7 +41,8 @@ PlaySession::~PlaySession() = default;
 
 Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &snapshot, GameContent &content, Options options) {
     auto run = std::unique_ptr<PlaySession>(new PlaySession(content, options));
-    auto copied = run->bus_.execute(play_context, 0, commands::ReplaceScene{snapshot});
+    commands::ReplaceScene scene{snapshot};
+    auto copied = run->bus_.execute(play_context, 0, std::move(scene));
     if (!copied) return copied.error();
     physics::WorldConfig config;
     config.fixed_timestep = fixed_step;
@@ -57,6 +60,7 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     // (Milestone 11). What cannot bind is reported by the host's frame, which binds the same again.
     run->animation_.set_animators(run->view().animator_inputs(run->scene_.snapshot().entities, [](const EntityRecord &) { return true; },
                                                               [](const std::string &) {}));
+    if (gameplay::Interactions::wanted(run->scene_)) run->start_interactions();
     // Scripts, after the game whose rules they can reach. The same seed every run, so a run repeats (Milestone 6, D2).
     scripting::ScriptWorld::Setup setup;
     setup.loader = content.script_loader();
@@ -64,10 +68,65 @@ Result<std::unique_ptr<PlaySession>> PlaySession::start(const SceneSnapshot &sna
     setup.input = run->options_.input;
     setup.record = run->options_.record_scripts;
     setup.keep_texts = run->options_.keep_script_texts;
+    setup.interactions = run->interactions_.get();
+    setup.chooser = run->chooser_.get();
+    if (run->interactions_) setup.removing = [raw = run.get()](EntityId id) { raw->interactions_->removing(id); };
     // What scripts read of the animation graphs (Milestone 11): the run's animation system as it stands.
     setup.graphs = [raw = run.get()](EntityId id) { return raw->graph_view(id); };
     run->scripts_ = scripting::ScriptWorld::create(run->scene_, run->bus_, *run->physics_, run->game_.get(), fixed_step, std::move(setup));
     return run;
+}
+
+std::array<bool, 2> PlaySession::feet_down(EntityId character) const { return figures_ ? figures_->feet_down(character) : std::array<bool, 2>{}; }
+std::optional<BodyFit> PlaySession::body_fit(EntityId character) const { return figures_ ? figures_->body_fit(character) : std::nullopt; }
+void PlaySession::start_interactions() {
+    gameplay::InteractionSetup setup;
+    setup.scene = options_.scene.ends_with(".scene") ? options_.scene.substr(0, options_.scene.size() - 6) : options_.scene;
+    setup.object = [this](const AssetRef &file, std::string &problem) { return content_.object(file, problem); };
+    // From the asset, never the animator, so a run is the same whether it is drawn or not.
+    setup.clip_seconds = [this](EntityId actor, const std::string &name) -> std::optional<double> {
+        const auto animator = animated_entity(scene_, actor);
+        std::string problem;
+        const auto record = animator ? scene_.inspect(animator) : std::nullopt;
+        const auto clips = record ? content_.clips_for(*record, problem) : nullptr;
+        if (!clips) return 0.0;
+        const auto clip = clips->find(name);
+        return clip ? std::optional(clips->duration(*clip)) : std::nullopt;
+    };
+    // The ragdoll is the entity's that has the model, which may be a child of the character.
+    setup.fallen = [this](EntityId actor) { return !ragdolls_.empty() && (ragdolls_.contains(actor) || ragdolls_.contains(animated_entity(scene_, actor))); };
+    setup.bounds = content_.bounds_source();
+    interactions_ = std::make_unique<gameplay::Interactions>(scene_, bus_, *physics_, game_.get(), std::move(setup));
+    figures_ = std::make_unique<InteractionFigures>(*this, content_);
+    if (game_) {
+        game_->on_removal([this](EntityId id) { interactions_->removing(id); });
+        chooser_ = std::make_unique<gameplay::InteractionChooser>(*interactions_, scene_, *physics_, *game_, content_.bounds_source());
+        if (options_.input)
+            for (auto &problem : gameplay::interaction_input_problems(*options_.input)) issues_.push_back(std::move(problem));
+    }
+    note_interaction_findings(true);
+}
+void PlaySession::note_interaction_findings(bool grips) {
+    const auto found = interactions_->take_findings();
+    if (found.empty() && !grips) return;
+    for (const auto &problem : found) {
+        issues_.push_back(problem.text());
+        if (!problem.lasts) interaction_events_.push_back(problem);
+    }
+    if (grips) {
+        const auto before = std::exchange(grip_findings_, figures_->check());
+        for (const auto &problem : grip_findings_)
+            if (std::ranges::none_of(before, [&](const auto &told) { return told.text() == problem.text(); })) issues_.push_back(problem.text());
+    }
+    interaction_findings_ = interactions_->lasting_findings();
+    interaction_findings_.insert(interaction_findings_.end(), grip_findings_.begin(), grip_findings_.end());
+    interaction_findings_.insert(interaction_findings_.end(), interaction_events_.begin(), interaction_events_.end());
+    ++interaction_findings_revision_;
+}
+void PlaySession::object_files_changed() {
+    if (!interactions_) return;
+    interactions_->files_changed();
+    files_changed_ = true;
 }
 
 Result<std::unique_ptr<PlaySession>> PlaySession::load(const PlaySession &previous, const SceneSnapshot &next, std::string name) {
@@ -91,12 +150,15 @@ Result<void> PlaySession::load_scene(std::string scene) {
 }
 
 SceneView PlaySession::view() const {
-    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); });
+    SceneView::Drawing drawing;
+    if (figures_ && figures_->holding()) drawing.held = [this](EntityId id) { return figures_->held(id, 1); };
+    return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return ragdoll_pose(id); }, std::move(drawing));
 }
 SceneView PlaySession::frame_view() const {
     SceneView::Drawing drawing;
     drawing.animator_pose = [this, alpha = pose_alpha()](EntityId id) { return animation_.drawn_pose(id, alpha); };
     drawing.world = [this](EntityId id) { return drawn_world(id); };
+    if (figures_ && figures_->holding()) drawing.held = [this, alpha = interpolation_alpha()](EntityId id) { return figures_->held(id, alpha); };
     return SceneView(scene_, content_, animation_, options_.host_poses, [this](EntityId id) { return drawn_ragdoll_pose(id); }, std::move(drawing));
 }
 renderer::Pose PlaySession::drawn_ragdoll_pose(EntityId id) const {
@@ -161,6 +223,7 @@ void PlaySession::set_input(const gameplay::InputFrame &input) {
     if (tick_unfinished()) return; // It would be seen by the rest of a tick that is half done.
     if (game_) game_->set_input(input);
     if (scripts_) scripts_->set_input(input);
+    if (interactions_) tick_input_.merge_later(input);
 }
 void PlaySession::stop_scripts() {
     if (scripts_) scripts_->stop();
@@ -275,6 +338,18 @@ void PlaySession::tick() {
     for (const auto &piece : physics_->debris()) debris_before_.emplace(piece.id, piece.pose);
     horde_drawing_.begin_tick(game_ ? game_->horde() : nullptr);
     if (game_) game_->pre_physics();
+    const auto before_choice = tick_clock();
+    if (chooser_) {
+        // What a press was for is decided once: scripts see neither it nor the key held, until it is pressed again.
+        const auto taken = chooser_->tick(tick_input_);
+        const auto keep = [&](std::string_view action, bool now, bool &out) {
+            out = now || (out && tick_input_.down(action).value_or(false) && !tick_input_.went_down(action).value_or(false));
+            if (out && scripts_) scripts_->take_out_input(action);
+        };
+        keep(gameplay::interact_action, taken.interact, interact_taken_);
+        keep(gameplay::interact_next_action, taken.next, next_taken_);
+        keep(gameplay::put_down_action, taken.put_down, put_down_taken_);
+    }
     const auto before_scripts = tick_clock();
     if (scripts_) {
         scripts_->pre_physics();
@@ -282,6 +357,11 @@ void PlaySession::tick() {
         apply_graph_requests(scripts_->take_graph_requests());
     }
     const auto after_scripts = tick_clock();
+    if (interactions_ && options_.before_interactions) options_.before_interactions(*this, tick_input_);
+    const auto before_interactions = tick_clock();
+    if (interactions_) interactions_->tick(tick_input_);
+    const auto after_interactions = tick_clock();
+    if (interactions_) tick_input_.use_once();
     // Characters move once scripts have asked (Milestone 10), so a script's move acts in this tick.
     if (game_) game_->move_characters();
     const auto before_physics = tick_clock();
@@ -293,6 +373,15 @@ void PlaySession::tick() {
     const auto after_physics = tick_clock();
     // The characters, final for this tick, to the graphs that read them: no tick of lag (Milestone 11).
     feed_graphs();
+    const auto before_figures = tick_clock();
+    if (figures_) figures_->tick();
+    const auto after_figures = tick_clock();
+    // A hand that reaches does so from where its character is in this tick, not where the last frame drew it (Milestone 14).
+    if (const auto solved = animation_.solved(); !solved.empty()) {
+        const auto now = view();
+        for (const auto entity : solved)
+            if (const auto world = now.drawn_world(entity)) animation_.place(entity, world->matrix);
+    }
     // Poses advance with the tick, so a run's animation is the same however the frames fall.
     animation_.update(std::chrono::duration<double>(fixed_step).count());
     auto animation_took = tick_clock() - after_physics;
@@ -341,8 +430,17 @@ void PlaySession::tick() {
         if (auto asked = scripts_->take_scene_request()) scene_request_ = std::move(*asked);
         scripts_took += tick_clock() - before_late_scripts;
     }
+    const auto before_late_interactions = tick_clock();
+    if (interactions_) {
+        interactions_->after_tick();
+        note_interaction_findings(std::exchange(files_changed_, false));
+    }
+    const auto after_late_interactions = tick_clock();
     check_limits();
     history_.end_tick(scene_);
+    // What a hand took or put is beside them or on its place from one tick to the next: that is no way it went.
+    if (interactions_)
+        for (const EntityId id : interactions_->take_handed()) history_.snap(id);
     poses_between_ = true;
     const auto end = tick_clock();
     if (auto *timing = options_.timing) {
@@ -354,6 +452,16 @@ void PlaySession::tick() {
         timing->scripts_max = std::max<std::chrono::nanoseconds>(timing->scripts_max, scripts_took);
         timing->animation += animation_took;
         timing->animation_max = std::max<std::chrono::nanoseconds>(timing->animation_max, animation_took);
+        if (interactions_) {
+            const std::chrono::nanoseconds flow = (after_interactions - before_interactions) + (before_scripts - before_choice) + (after_late_interactions - before_late_interactions),
+                                           figures = after_figures - before_figures;
+            timing->interactions += flow;
+            timing->interactions_max = std::max(timing->interactions_max, flow);
+            timing->interaction_figures += figures;
+            timing->interaction_figures_max = std::max(timing->interaction_figures_max, figures);
+            timing->interactions_over_pc += flow + figures > SimulationTiming::interactions_on_pc;
+            timing->interactions_over_phone += flow + figures > SimulationTiming::interactions_on_phone;
+        }
         if (const auto *horde = game_ ? game_->horde() : nullptr) {
             const auto took = [](double ms) { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(ms)); };
             const auto step = took(horde->stats().step_ms), navigation = took(horde->stats().navigation_ms);
@@ -416,6 +524,12 @@ Result<void> PlaySession::start_ragdoll(EntityId id, std::optional<std::pair<Vec
     run.pose = now;
     run.previous = now; // Drawn as it fell until its bodies have moved it.
     ragdolls_[id] = std::move(run);
+    if (interactions_) {
+        // Its character is itself, or the one above it that it is the model of.
+        interactions_->lost(id);
+        for (auto up = scene_.parent_of(id); up && *up; up = scene_.parent_of(*up))
+            if (animated_entity(scene_, *up) == id) interactions_->lost(*up);
+    }
     // A ragdolled animator's graph takes no transitions, as it takes no clip requests (Milestone 11).
     (void)animation_.hold_graph(id, true);
     return {};
@@ -569,7 +683,7 @@ void PlaySession::play_cue(EntityId id, gameplay::AnimationCue cue) {
     if (!record || !record->components.animator || !clips) return;
     // Walk is what the Animator plays; the others are found by name.
     std::string clip = cue == gameplay::AnimationCue::Walk ? record->components.animator->clip : std::string{};
-    const std::string_view part = cue == gameplay::AnimationCue::Idle ? "idle" : "hit";
+    const std::string_view part = cue == gameplay::AnimationCue::Idle ? std::string_view("idle") : flinch_word;
     // A clip whose name starts with the word first ("Idle_Loop" over "Crouch_Idle_Loop"), then any that has it.
     for (std::size_t i = 0; i < clips->size() && clip.empty(); ++i)
         if (names(std::string_view(clips->name(i)).substr(0, part.size()), part)) clip = clips->name(i);

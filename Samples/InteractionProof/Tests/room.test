@@ -1,0 +1,195 @@
+# What can be done in the room, played from its object files with no keys: this says who does what. From the engine's folder
+# with the built project beside the player (the mannequin is not in the sample's own folder):
+#
+#   engine_player.exe --test interaction-proof
+
+test "The switch works both lamps"
+tick 10: use "switch" on
+tick 10: expect object "switch" light is on within 300 ticks
+tick 320: expect object "lamp" light is on
+tick 320: expect object "hall_lamp" light is on
+tick 330: use "switch" off
+tick 330: expect object "hall_lamp" light is off within 300 ticks
+
+test "The door opens into the hall and takes who opens it along"
+tick 10: use "door" open
+tick 10: expect object "door" door is open within 400 ticks
+tick 600: expect "Player" x above 3.6                 # through the wall's opening, at 3.3
+tick 600: expect actor action is none
+tick 610: use "door" close
+tick 610: expect object "door" door is closed within 400 ticks
+
+test "Sitting down pulls the chair out first, and getting up pushes it back from the table"
+tick 10: use "chair" sit
+tick 10: expect object "chair" spot is out within 300 ticks
+tick 10: expect actor posture is sitting within 600 ticks
+tick 600: expect object "chair" spot is near
+tick 610: press MoveForward
+tick 610: expect actor posture is standing within 300 ticks
+tick 900: expect object "chair" spot is out
+
+test "Nobody sits on the cup"
+tick 10: use "edge_left" sit
+tick 10: expect actor refused is not_clear
+tick 20-101: axis move_x -1                           # and to that edge: its line is there, but no press would do it
+tick 106-115: axis move_y 1
+tick 130: expect actor target is edge_left
+tick 130: expect actor marked is none
+tick 131: interact
+tick 140: expect actor action is none
+
+test "The drawer opens and closes"
+tick 10: use "drawer" open
+tick 10: expect object "drawer" drawer is open within 500 ticks
+tick 500: use "drawer" close
+tick 500: expect object "drawer" drawer is closed within 300 ticks
+
+test "The keys do what the list says: sit down, stand up, push the chair in"
+tick 1-46: axis move_x -1
+tick 70: expect actor target is chair
+tick 70: expect actor marked is sit
+tick 71: interact next
+tick 73: expect actor marked is pull
+tick 74: interact next
+tick 76: expect actor marked is sit
+tick 77: interact
+tick 77: expect actor posture is sitting within 600 ticks
+tick 640: expect actor way_out is "Stand up"
+tick 641: interact
+tick 641: expect actor posture is standing within 300 ticks
+tick 641: expect object "chair" spot is out within 300 ticks
+
+test "On a phone: a tap on the chair shows its buttons, and each does what it says"
+tick 4: expect actor target is not chair
+tick 5: tap -1.39 -0.36                               # its back, by where it is in the picture
+tick 6: expect actor target is chair
+tick 6: expect actor action is none
+tick 10: interact "sit"                               # a finger on that line's button, whatever is marked
+tick 10: expect actor posture is sitting within 600 ticks
+tick 640: interact leave                              # and on the way out's
+tick 640: expect actor posture is standing within 300 ticks
+
+test "On a phone: a tap on the light switch walks there and turns the light on"
+tick 5: tap 1.49 -0.125
+tick 6: expect actor object is switch
+tick 6: expect object "lamp" light is on within 400 ticks
+
+test "On a phone: a tap while the thumb is on the stick leaves time to press"
+tick 1-100: stick move 0 0.4
+tick 5: tap -1.39 -0.36
+tick 89: expect actor target is chair
+tick 90: interact "pull"
+tick 90: expect object "chair" spot is out within 600 ticks
+
+test "On a phone: a double tap on the way out begins nothing behind it"
+tick 5: tap 1.49 -0.125
+tick 30: interact leave
+tick 37: tap 1.9 -0.82                                # the middle of that button, where the door is seen
+tick 38: expect actor action is none
+tick 60: expect actor action is none
+tick 61: tap 1.9 -0.82
+tick 62: expect actor object is door
+
+test "The folder goes into the drawer, is shut in with it, found again and put on the table"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: expect actor left_hand is folder
+tick 600: expect object "folder" place is none
+tick 610: use "drawer" open                           # with the other hand
+tick 610: expect object "drawer" drawer is open within 900 ticks
+tick 1500: expect actor action is none
+tick 1510: press PutDown
+tick 1510: expect object "folder" place is "drawer inside" within 400 ticks
+tick 1900: expect object "folder" held is no
+tick 1910: use "drawer" close
+tick 1910: expect object "drawer" drawer is closed within 400 ticks
+tick 2300: expect actor target is not folder          # shut in, it is not to be had
+tick 2310: use "folder" take
+tick 2311: expect actor refused is unavailable
+tick 2320: use "drawer" open
+tick 2320: expect object "drawer" drawer is open within 400 ticks
+tick 2700: expect object "folder" place is "drawer inside"
+tick 2710: use "folder" take
+tick 2710: expect object "folder" held is yes within 400 ticks
+tick 3100: use "edge_right" sit                       # and seated with it
+tick 3100: expect actor posture is sitting within 900 ticks
+tick 3900: expect object "folder" held is yes
+
+test "Seated at the table: the folder is put on it, and taken again"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: use "chair" sit
+tick 600: expect actor posture is sitting within 900 ticks
+tick 1600: press PutDown
+tick 1600: expect object "folder" place is "table top" within 200 ticks
+tick 1700: expect actor posture is sitting
+tick 1810: use "folder" take
+tick 1810: expect object "folder" held is yes within 200 ticks
+tick 2010: expect actor posture is sitting
+tick 2020: interact leave
+tick 2020: expect actor posture is standing within 300 ticks
+tick 2400: expect object "folder" held is yes
+
+test "The folder is read page by page, and stopping comes before getting up"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: use "chair" sit
+tick 600: expect actor posture is sitting within 900 ticks
+tick 1600: use "folder" read
+tick 1600: expect actor page is 1 within 120 ticks
+tick 1700: expect object "folder" pages is open
+tick 1700: expect actor marked is next_page
+tick 1710: press PutDown
+tick 1712: expect actor page is none
+tick 1800: expect object "folder" pages is shut
+tick 1800: expect actor posture is sitting
+tick 1810: use "folder" read
+tick 1810: expect actor page is 1 within 120 ticks
+tick 1900: interact                                   # the next page
+tick 1902: expect actor page is 2
+tick 1910: interact "page_back"                       # a phone's button
+tick 1912: expect actor page is 1
+tick 1920: interact "next_page"
+tick 1930: interact "next_page"
+tick 1932: expect actor page is 3
+tick 1940: interact "next_page"                       # there is no more
+tick 1942: expect actor page is 3
+tick 1950: interact                                   # and a press after the last stops
+tick 1952: expect actor page is none
+tick 1952: expect actor posture is sitting
+tick 2050: interact leave
+tick 2050: expect actor posture is standing within 300 ticks
+
+test "With the folder in the left hand the right one turns the light on"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: use "switch" on
+tick 600: expect object "lamp" light is on within 600 ticks
+tick 600: expect object "folder" held is yes
+
+test "A double tap on Stop reading does not also stand up"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 600: use "chair" sit
+tick 600: expect actor posture is sitting within 900 ticks
+tick 1600: use "folder" read
+tick 1600: expect actor page is 1 within 120 ticks
+tick 1800: interact leave
+tick 1808: interact leave                             # the button says "Stand up" by now
+tick 1810: expect actor page is none
+tick 2100: expect actor posture is sitting
+tick 2100: expect object "folder" held is yes
+tick 2110: interact leave
+tick 2110: expect actor posture is standing within 300 ticks
+
+test "A double press of PutDown stops the reading and keeps the folder"
+tick 10: use "folder" take
+tick 10: expect object "folder" held is yes within 600 ticks
+tick 700: use "folder" read
+tick 700: expect actor page is 1 within 120 ticks
+tick 900: press PutDown
+tick 908: press PutDown
+tick 910: expect actor page is none
+tick 1200: expect object "folder" held is yes
+tick 1210: press PutDown                              # and one later puts it down
+tick 1210: expect object "folder" held is no within 300 ticks

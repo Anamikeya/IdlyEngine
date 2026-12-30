@@ -61,12 +61,26 @@ function(gameengine_add_apk target)
 	if(ARG_PROJECT_DEPENDS)
 		set(_project_files ${ARG_PROJECT_DEPENDS})
 	else()
-		file(GLOB_RECURSE _project_files CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+		# All but Saved/, where packing itself writes: its texture cache.
+		set(_project_files "")
+		file(GLOB _entries CONFIGURE_DEPENDS "${ARG_PROJECT}/*")
+		foreach(_entry IN LISTS _entries)
+			get_filename_component(_name "${_entry}" NAME)
+			if(_name STREQUAL "Saved")
+				continue()
+			endif()
+			if(IS_DIRECTORY "${_entry}")
+				file(GLOB_RECURSE _inside CONFIGURE_DEPENDS "${_entry}/*")
+				list(APPEND _project_files ${_inside})
+			else()
+				list(APPEND _project_files "${_entry}")
+			endif()
+		endforeach()
 	endif()
 	get_target_property(_materials editor_materials ENGINE_MATERIAL_FILES)
 	add_custom_command(OUTPUT "${_out}/assets/game/Game.pak"
 		COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_pack_dir}"
-		COMMAND "${_host_editor}" --package "${ARG_PROJECT}" "${_pack_dir}"
+		COMMAND "${_host_editor}" --package "${ARG_PROJECT}" "${_pack_dir}" --textures astc
 		COMMAND "${CMAKE_COMMAND}" "-DFOLDER=${_pack_dir}" "-DOUTPUT=${_out}/assets/game/Game.pak" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copy_pack.cmake"
 		DEPENDS ${_project_files} "${_host_editor}" VERBATIM
 		COMMENT "Packaging ${ARG_PROJECT} with the host editor")
@@ -102,6 +116,8 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 	# Milestone 11: the Third Person template as it is in the engine, on the touch layout its bindings make.
 	gameengine_add_apk(third_person_apk NAME ThirdPerson LABEL "Third Person" PACKAGE "com.gameengine.thirdperson"
 		PROJECT "${GameEngine_SOURCE_DIR}/Templates/ThirdPerson/Project")
+	# Milestone 14, slice 7: the room to sit, open, take and read in, as the template is in the engine.
+	gameengine_add_apk(room_apk NAME Room LABEL "Room" PACKAGE "com.gameengine.room" PROJECT "${GameEngine_SOURCE_DIR}/Templates/Room/Project")
 	# Milestone 12: the generated district at four sizes with a horde, to measure what a phone can draw. Nothing of it is in
 	# git: tools/district/phone_district.py writes the project into the build folder. How to measure: docs/evidence/m13-phone.
 	find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -116,8 +132,25 @@ if(EXISTS "${GAMEENGINE_HOST_BUILD_DIR}/bin/engine_editor.exe")
 			COMMENT "Generating the phone's districts")
 		gameengine_add_apk(district_apk NAME District LABEL "District" PACKAGE "com.gameengine.district"
 			PROJECT "${_district}" PROJECT_DEPENDS "${_district}/Game.project")
+		# Milestone 14, slice 0: a room of 100 to 300 different objects, to measure what a phone holds. Since slice 6b its
+		# textures are of full size and compressed, which takes some minutes the first time it is packaged; before, they were four
+		# times narrower (--divide 4) and as they are. tools/room/generate_full_room.py writes the project into the build folder.
+		# A phone asks its owner before it takes a new app: another package name here updates one of ours already there.
+		set(GAMEENGINE_FULL_ROOM_PACKAGE "com.gameengine.fullroom" CACHE STRING "The Java package of the full room's APK")
+		set(_room "${CMAKE_BINARY_DIR}/apk/full_room_project")
+		set(_room_tool "${GameEngine_SOURCE_DIR}/tools/room/generate_full_room.py")
+		# Slice 8a: interactive_300.scene has the same objects as things to use, and the Room template's person using them.
+		file(GLOB_RECURSE _room_person CONFIGURE_DEPENDS "${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/models/*"
+			"${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/Animation/*" "${GameEngine_SOURCE_DIR}/Templates/Room/Project/Assets/objects/mannequin.object*")
+		add_custom_command(OUTPUT "${_room}/Game.project"
+			COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_room}"
+			COMMAND "${Python3_EXECUTABLE}" -I "${_room_tool}" --out "${_room}" --objects 100 200 225 250 275 300 --compressed --checks --interactive
+			DEPENDS "${_room_tool}" "${GameEngine_SOURCE_DIR}/tools/room/interactive_room.py" "${_district_tools}/generate_district.py" ${_room_person} VERBATIM
+			COMMENT "Generating the phone's full rooms")
+		gameengine_add_apk(full_room_apk NAME FullRoom LABEL "Full Room" PACKAGE "${GAMEENGINE_FULL_ROOM_PACKAGE}"
+			PROJECT "${_room}" PROJECT_DEPENDS "${_room}/Game.project")
 	else()
-		message(STATUS "Engine/Android: no district_apk, as Python 3, which writes its project, was not found")
+		message(STATUS "Engine/Android: no district_apk and full_room_apk, as Python 3, which writes their projects, was not found")
 	endif()
 else()
 	message(STATUS "Engine/Android: no APK, as GAMEENGINE_HOST_BUILD_DIR has no engine_editor.exe to package the game with")

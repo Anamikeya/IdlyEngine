@@ -1,0 +1,234 @@
+action_stills.exe: what each picture's hand did (distance from the shoulder to where the wrist has to be, of the arm's length).
+heights.png
+  0.45 m, crouched, 0.45 m off       0.505 of 0.547 m, elbow bent  45 degrees, reaches, palm 0.0 mm from the grip, wrist bent 35 degrees
+  0.80 m, 0.60 m off                 0.548 of 0.547 m, elbow bent   0 degrees, reaches, palm 6.5 mm from the grip, wrist bent 58 degrees
+  1.00 m, 0.70 m off                 0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+  1.20 m, 0.50 m off                 0.463 of 0.547 m, elbow bent  64 degrees, reaches, palm 0.0 mm from the grip, wrist bent 21 degrees
+  1.50 m, 0.50 m off                 0.454 of 0.547 m, elbow bent  68 degrees, reaches, palm 0.0 mm from the grip, wrist bent 54 degrees
+distances.png
+  1.0 m high, 0.35 m off             0.282 of 0.547 m, elbow bent 118 degrees, reaches, palm 0.0 mm from the grip, wrist bent 76 degrees
+  1.0 m high, 0.50 m off             0.327 of 0.547 m, elbow bent 107 degrees, reaches, palm 0.0 mm from the grip, wrist bent 55 degrees
+  1.0 m high, 0.75 m off             0.502 of 0.547 m, elbow bent  47 degrees, reaches, palm 0.0 mm from the grip, wrist bent 31 degrees
+  1.0 m high, 0.95 m off: too far    0.677 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 130.7 mm from the grip, wrist bent 24 degrees
+  1.0 m high, 0.60 m off, 0.3 m aside 0.558 of 0.547 m, elbow bent   0 degrees, reaches, palm 13.8 mm from the grip, wrist bent 62 degrees
+mirrored.png
+  PickUp_Table
+  PickUp_Table mirrored
+  1.0 m, left                        0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+  1.0 m, right (mirrored)            0.462 of 0.547 m, elbow bent  65 degrees, reaches, palm 0.0 mm from the grip, wrist bent 36 degrees
+turns_and_slots.png
+  hand as the clip has it            0.515 of 0.636 m, elbow bent  73 degrees, reaches, palm 0.1 mm from the grip, wrist bent 13 degrees
+  upper body only                    0.423 of 0.547 m, elbow bent  79 degrees, reaches, palm 0.0 mm from the grip, wrist bent 37 degrees
+  grip rolled 90                     0.446 of 0.547 m, elbow bent  71 degrees, reaches, palm 0.0 mm from the grip, wrist bent 39 degrees
+  grip rolled -90                    0.448 of 0.547 m, elbow bent  70 degrees, reaches, palm 0.0 mm from the grip, wrist bent 44 degrees
+  seated, upper body only            0.431 of 0.547 m, elbow bent  76 degrees, reaches, palm 0.0 mm from the grip, wrist bent 62 degrees
+crouched.png
+  0.45 m, 0.45 m off, as in heights.png 0.505 of 0.547 m, elbow bent  45 degrees, reaches, palm 0.0 mm from the grip, wrist bent 35 degrees
+    forearm's bone to the left thigh's 0.068 m, to the shin's 0.068 m
+  0.45 m, 0.45 m off, to the middle  0.567 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 21.6 mm from the grip, wrist bent 53 degrees
+    forearm's bone to the left thigh's 0.120 m, to the shin's 0.120 m
+  0.45 m, 0.45 m off, outside the knee 0.487 of 0.547 m, elbow bent  54 degrees, reaches, palm 0.0 mm from the grip, wrist bent 26 degrees
+    forearm's bone to the left thigh's 0.191 m, to the shin's 0.191 m
+  0.65 m, 0.45 m off                 0.384 of 0.547 m, elbow bent  91 degrees, reaches, palm 0.0 mm from the grip, wrist bent 34 degrees
+    forearm's bone to the left thigh's 0.107 m, to the shin's 0.107 m
+  0.25 m, 0.45 m off                 0.666 of 0.547 m, elbow bent   0 degrees, OUT OF REACH, palm 118.7 mm from the grip, wrist bent 61 degrees
+    forearm's bone to the left thigh's 0.062 m, to the shin's 0.062 m
+
+animation_tests.exe, what the tests of the action layer print:
+PickUp_Table     1.00 m high, 0.70 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, left  hand, 0.15 s to it: 140.9 mm a tick at most (DEF-f_pinky.03.L, tick 9 of 17); inside the clips 85.9: 1.64 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, right hand, 0.25 s to it: 116.7 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.36 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.70 m off, right hand, 0.15 s to it: 165.9 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.93 times; palm at most 0.00 mm off
+grips only just allowed (10 to 15 mm by the check): 461, at most 18.21 mm off, 3.51 mm more than the check says
+a drawer pulled 0.3 m: palm at most 0.00 mm from its handle, with no frames, 1 and 3 ticks a frame: 0.00, 0.00, 0.00
+palms: 1918 grips the check allows, at most 15.95 mm off and 0.00 degrees; 2366 refused; the check guesses the miss too small by at most 0.31 mm for a grip that turns the hand, 9.68 for one that does not, 3.49 for those it refuses as too far
+two calls in one tick: the hand moves at most 63.4 mm a tick
+a hand to its grip and between grips: at most 54.7 mm a tick (54.7 on the first way)
+interrupted actions: at most 131.9 mm a tick; inside the clips 85.9 mm, a fade between their poses 91.7 mm
+upper body: turned within 0.000 degrees of the clip's; PickUp_Table leans 14.1 degrees at the hips, 14.4 at the first spine joint; left shoulder at 1.34 m high, 0.25 forward (clip 1.31, 0.24)
+mirrored: joints within 0.0014 mm, skin 10 cm away within 0.0001 mm, 46 clips at 9 times; as an action within 0.0000 mm
+PickUp_Table     0.80 m high, 0.35 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     0.80 m high, 0.55 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.35 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.50 m off, left  hand, 0.25 s to it: 109.0 mm a tick at most (DEF-f_ring.01.L, tick 67 of 17); inside the clips 85.9: 1.27 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.75 m off, left  hand, 0.25 s to it: 110.4 mm a tick at most (DEF-f_ring.02.L, tick 52 of 17); inside the clips 85.9: 1.28 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.35 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.35 m off, left  hand, 0.25 s to it, with the clip:  54.8 mm a tick at most (DEF-f_pinky.01.L, tick 6 of 50); inside the clips 66.6: 0.82 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.50 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.50 m off, left  hand, 0.25 s to it, with the clip:  59.7 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 0.90 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.57 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.63 mm off
+Interact         1.20 m high, 0.57 m off, left  hand, 0.25 s to it, with the clip:  62.8 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 0.94 times; palm at most 0.63 mm off
+Interact         1.50 m high, 0.35 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.35 m off, left  hand, 0.25 s to it, with the clip:  82.7 mm a tick at most (DEF-f_ring.01.L, tick 2 of 50); inside the clips 66.6: 1.24 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.50 m off, left  hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.L, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.50 m high, 0.50 m off, left  hand, 0.25 s to it, with the clip:  80.0 mm a tick at most (DEF-f_pinky.01.L, tick 8 of 50); inside the clips 66.6: 1.20 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, left  hand, no reach:  67.7 mm a tick at most (DEF-head, tick 11 of 24); inside the clips 2.3: 28.82 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.30 m off, left  hand, 0.25 s to it:  77.7 mm a tick at most (DEF-f_index.03.L, tick 51 of 24); inside the clips 2.3: 33.08 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.40 m off, left  hand, 0.25 s to it:  85.5 mm a tick at most (DEF-f_middle.03.L, tick 51 of 24); inside the clips 2.3: 36.42 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, left  hand, 0.25 s to it:  90.2 mm a tick at most (DEF-f_middle.03.L, tick 51 of 24); inside the clips 2.3: 38.41 times; palm at most 7.12 mm off
+PickUp_Table     0.80 m high, 0.35 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     0.80 m high, 0.55 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.35 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.50 m off, right hand, 0.25 s to it: 115.3 mm a tick at most (DEF-f_ring.01.R, tick 67 of 17); inside the clips 85.9: 1.34 times; palm at most 0.00 mm off
+PickUp_Table     1.00 m high, 0.75 m off, right hand, 0.25 s to it: 119.4 mm a tick at most (DEF-f_pinky.03.R, tick 9 of 17); inside the clips 85.9: 1.39 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.35 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.35 m off, right hand, 0.25 s to it, with the clip:  67.8 mm a tick at most (DEF-f_ring.01.R, tick 2 of 50); inside the clips 66.6: 1.02 times; palm at most 0.01 mm off
+Interact         1.20 m high, 0.50 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.50 m off, right hand, 0.25 s to it, with the clip:  74.6 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.12 times; palm at most 0.00 mm off
+Interact         1.20 m high, 0.57 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.63 mm off
+Interact         1.20 m high, 0.57 m off, right hand, 0.25 s to it, with the clip:  76.7 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.15 times; palm at most 0.63 mm off
+Interact         1.50 m high, 0.35 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.35 m off, right hand, 0.25 s to it, with the clip:  93.0 mm a tick at most (DEF-f_pinky.01.R, tick 2 of 50); inside the clips 66.6: 1.40 times; palm at most 0.01 mm off
+Interact         1.50 m high, 0.50 m off, right hand, 0.25 s to it:  66.6 mm a tick at most (DEF-f_index.03.R, tick 24 of 50); inside the clips 66.6: 1.00 times; palm at most 0.00 mm off
+Interact         1.50 m high, 0.50 m off, right hand, 0.25 s to it, with the clip:  94.2 mm a tick at most (DEF-f_pinky.01.R, tick 6 of 50); inside the clips 66.6: 1.42 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, right hand, no reach:  83.9 mm a tick at most (DEF-toe.R, tick 62 of 24); inside the clips 2.3: 35.73 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.30 m off, right hand, 0.25 s to it:  84.0 mm a tick at most (DEF-f_middle.03.R, tick 9 of 24); inside the clips 2.3: 35.77 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.40 m off, right hand, 0.25 s to it:  89.3 mm a tick at most (DEF-f_ring.03.R, tick 52 of 24); inside the clips 2.3: 38.04 times; palm at most 0.00 mm off
+Crouch_Idle_Loop 0.45 m high, 0.45 m off, right hand, 0.25 s to it:  94.4 mm a tick at most (DEF-f_ring.03.R, tick 51 of 24); inside the clips 2.3: 40.21 times; palm at most 7.12 mm off
+left elbow: opens about (-1.000, 0.000, 0.012) of the forearm in 515 poses, 0.66 degrees from the character's; one pose up to 52 off; bent 139 at most
+right elbow: opens about (-1.000, 0.000, -0.014) of the forearm in 503 poses, 0.78 degrees from the character's; one pose up to 76 off; bent 128 at most
+drawer: arm 0.547 m; handle at 1.0 m: 0.462; at 0.65 m: 0.727 (short by 180 mm); crouched, 0.5 m off: 0.469
+58 cases, 0 failed
+
+action_stills.exe --cost, three times, Ryzen 7 5800X, the processor's load 29 % before and 21 % after (other programs):
+ 1 character:   walking 2.0 to 2.1 us a tick, with an upper body action 3.4 to 3.5, and a hand on a grip 6.7
+16 characters:  walking 2.1 to 2.2 us each,   with an upper body action 3.6 to 3.7, and a hand on a grip 6.9 to 7.0
+
+interaction_proof_tests.exe (slice 1c), what the tests of the proof print:
+[PASS] every_action_can_be_left (638.06 ms)
+feet: chair, pushed in, from behind      0.000 mm, 0.0000 degrees off
+feet: chair, pushed in, from the right   0.000 mm, 0.0000 degrees off
+feet: chair, pushed in, from the left    0.000 mm, 0.0000 degrees off
+feet: chair, out, from behind            0.000 mm, 0.0000 degrees off
+feet: chair, out, from the right         0.000 mm, 0.0000 degrees off
+feet: chair, out, from the left          0.000 mm, 0.0000 degrees off
+feet: drawer, from in front              0.000 mm, 0.0000 degrees off
+feet: drawer, from the window side       0.000 mm, 0.0000 degrees off
+feet: drawer, from the far corner        0.000 mm, 0.0000 degrees off
+feet: table, right edge                  0.000 mm, 0.0000 degrees off
+feet: table, back edge                   0.000 mm, 0.0000 degrees off
+feet: table, left edge                   0.000 mm, 0.0000 degrees off
+feet: at most 0.000 mm and 0.0000 degrees (targets 10 and 1)
+feet: the ankles 0.462 mm and 0.0000 degrees at most from the clip's stance on that point
+[PASS] feet_stand_on_the_held_point_from_three_places (1575.67 ms)
+[PASS] getting_up_needs_room_and_takes_the_free_side (269.70 ms)
+legs: chair in, from behind on the right   -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 510)
+legs: chair in, from behind on the left    -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 574)
+legs: chair in, from the right             -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 496)
+legs: chair in, with the folder            -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 926)
+legs: chair out, from the right            -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 616)
+legs: chair out, from close on its right   -26.5 mm into it at most (foot.L and chair front leg, sit down / walk, tick 329)
+legs: chair out, from the left             -46.9 mm into it at most (shin.L and chair front leg, get up / push back, tick 621)
+[PASS] legs_go_through_neither_chair_nor_table (1712.72 ms)
+inside Idle_Loop          2.3 mm a tick at most, a leg's joint 1.3
+inside Jog_Fwd_Loop       166.0 mm a tick at most, a leg's joint 166.0
+inside PickUp_Table       85.9 mm a tick at most, a leg's joint 5.9
+inside Sitting_Enter      30.3 mm a tick at most, a leg's joint 28.8
+inside Sitting_Exit       35.3 mm a tick at most, a leg's joint 35.3
+inside Sitting_Idle_Loop  0.5 mm a tick at most, a leg's joint 0.0
+inside Walk_Loop          57.1 mm a tick at most, a leg's joint 57.1
+no pop, rest: no folder, close the drawer       0.98 times 85.9 mm: DEF-f_pinky.01.L moved 152.4 mm, the body 68.1 (afterwards)
+no pop, rest: no folder, get up                 1.20 times 35.3 mm: DEF-head moved 42.4 mm, the body 0.0 (rise)
+no pop, rest: no folder, open the drawer        1.00 times 85.9 mm: DEF-f_ring.03.L moved 85.6 mm, the body 0.0 (take the handle)
+no pop, rest: no folder, push the chair in      0.86 times 85.9 mm: DEF-f_pinky.01.L moved 73.7 mm, the body 0.0 (step up)
+no pop, rest: no folder, sit down               1.24 times 30.3 mm: DEF-f_middle.03.R moved 37.6 mm, the body 0.0 (sit)
+no pop, rest: no folder, sit on the table       1.29 times 30.3 mm: DEF-f_middle.03.R moved 39.2 mm, the body 0.0 (sit)
+no pop, legs: no folder, close the drawer       0.76 times 67.0 mm: DEF-toe.R moved 86.8 mm, the body 35.7 (afterwards)
+no pop, legs: no folder, get up                 0.77 times 67.0 mm: DEF-toe.R moved 51.4 mm, the body 0.0 (afterwards)
+no pop, legs: no folder, open the drawer        0.84 times 57.1 mm: DEF-toe.L moved 55.2 mm, the body 7.4 (step up)
+no pop, legs: no folder, push the chair in      1.08 times 57.1 mm: DEF-toe.R moved 61.5 mm, the body 0.0 (step up)
+no pop, legs: no folder, sit down               0.96 times 57.1 mm: DEF-toe.L moved 57.5 mm, the body 2.5 (step in)
+no pop, legs: no folder, sit on the table       1.23 times 57.1 mm: DEF-shin.R moved 70.1 mm, the body 0.0 (lift)
+no pop, rest: with the folder, close the drawer       0.94 times 85.9 mm: DEF-f_pinky.03.R moved 80.7 mm, the body 0.0 (take the handle)
+no pop, rest: with the folder, get up                 1.20 times 35.3 mm: DEF-head moved 42.4 mm, the body 0.0 (rise)
+no pop, rest: with the folder, open the drawer        1.20 times 85.9 mm: DEF-f_pinky.03.R moved 103.1 mm, the body 0.0 (take the handle)
+no pop, rest: with the folder, push the chair in      1.02 times 85.9 mm: DEF-f_ring.03.R moved 87.8 mm, the body 0.0 (take the chair)
+no pop, rest: with the folder, put the folder back    0.55 times 85.9 mm: DEF-f_pinky.01.R moved 46.9 mm, the body 0.0 (put down)
+no pop, rest: with the folder, sit down               1.25 times 30.3 mm: DEF-f_middle.03.R moved 38.0 mm, the body 0.0 (sit)
+no pop, rest: with the folder, sit on the table       1.27 times 30.3 mm: DEF-f_middle.03.R moved 38.3 mm, the body 0.0 (sit)
+no pop, rest: with the folder, take the folder        0.83 times 85.9 mm: DEF-f_ring.03.L moved 71.7 mm, the body 0.0 (take)
+no pop, legs: with the folder, close the drawer       1.13 times 57.1 mm: DEF-shin.R moved 64.6 mm, the body 0.0 (step up)
+no pop, legs: with the folder, get up                 0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+no pop, legs: with the folder, open the drawer        1.06 times 57.1 mm: DEF-shin.L moved 65.2 mm, the body 4.5 (step up)
+no pop, legs: with the folder, push the chair in      1.32 times 67.0 mm: DEF-toe.R moved 121.8 mm, the body 33.5 (walk)
+no pop, legs: with the folder, put the folder back    1.24 times 57.1 mm: DEF-toe.L moved 70.6 mm, the body 0.0 (step up)
+no pop, legs: with the folder, sit down               0.96 times 57.1 mm: DEF-toe.L moved 57.5 mm, the body 2.5 (step in)
+no pop, legs: with the folder, sit on the table       1.28 times 57.1 mm: DEF-shin.R moved 72.8 mm, the body 0.0 (lift)
+no pop, legs: with the folder, take the folder        0.77 times 67.0 mm: DEF-toe.R moved 76.5 mm, the body 25.0 (afterwards)
+[PASS] no_joint_jumps_in_any_action (452.71 ms)
+leaving, third person, while the hand takes the chair, a push: free after 7 ticks, sat down: no
+leaving, third person, while the chair comes out, a push: free after 66 ticks, sat down: no
+leaving, third person, while the chair comes out, E: free after 66 ticks, sat down: no
+leaving, third person, while the chair is let go, a push: free after 7 ticks, sat down: no
+leaving, third person, as they begin to step in, a push: free after 7 ticks, sat down: no
+leaving, third person, while they step in, a push: free after 97 ticks, sat down: no
+leaving, third person, while they step in, E: free after 97 ticks, sat down: no
+leaving, third person, while they sit down, a push: free after 213 ticks, sat down: yes
+leaving, first person, while the hand takes the chair, a push: free after 7 ticks, sat down: no
+leaving, first person, while the chair comes out, a push: free after 60 ticks, sat down: no
+leaving, first person, while the chair comes out, E: free after 60 ticks, sat down: no
+leaving, first person, while the chair is let go, a push: free after 7 ticks, sat down: no
+leaving, first person, as they begin to step in, a push: free after 7 ticks, sat down: no
+leaving, first person, while they step in, a push: free after 86 ticks, sat down: no
+leaving, first person, while they step in, E: free after 86 ticks, sat down: no
+leaving, first person, while they sit down, a push: free after 205 ticks, sat down: yes
+[PASS] sitting_down_can_be_left_all_the_way (1983.50 ms)
+feet: a standing foot slides 0.023 mm a tick at most (sit down / step up); its ball is up to 0.2 mm off its height, its ankle rises 31.3 mm at most (open the drawer / pull)
+[PASS] standing_feet_do_not_slide (287.32 ms)
+first person view at 60 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+first person view at 144 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+first person view at 41 frames a second: turned 90.0 degrees, at most 169 degrees a second as drawn, 0.0 backwards
+[PASS] the_drawn_first_person_view_turns_evenly (417.07 ms)
+folder, third person: 5.5 mm inside the chair post (push the chair in / walk, tick 1639)
+folder, third person: 2.9 mm inside the table top (sit on the table / turn round, tick 1995)
+folder, third person: 5.5 mm at most inside the sideboard, table, chair, chest and drawer, over 2225 ticks
+folder: never nearer to the bones of a leg than 114.9 mm (get up / rise, tick 2163)
+folder, first person: 0.0 mm at most inside the sideboard, table, chair, chest and drawer, over 2011 ticks
+[PASS] the_folder_goes_through_nothing (1273.89 ms)
+hints, third person, in an action:   42 ticks "Closing the drawer"
+hints, third person, in an action:  287 ticks "Getting up"
+hints, third person, in an action:  219 ticks "Interact: Get up again (or move)"
+hints, third person, in an action:  635 ticks "Interact: Stop (or move)"
+hints, third person, in an action:   69 ticks "Interact: Stop once the chair is out (or move)"
+hints, third person, in an action:   37 ticks "Opening the drawer"
+hints, third person, in an action:   71 ticks "Pushing the chair in"
+hints, third person, in an action:   55 ticks "Putting the folder back"
+hints, third person, in an action:   46 ticks "Taking the folder"
+hints, first person, in an action:   36 ticks "Closing the drawer"
+hints, first person, in an action:  268 ticks "Getting up"
+hints, first person, in an action:  211 ticks "Interact: Get up again (or move)"
+hints, first person, in an action:  547 ticks "Interact: Stop (or move)"
+hints, first person, in an action:   63 ticks "Interact: Stop once the chair is out (or move)"
+hints, first person, in an action:   36 ticks "Opening the drawer"
+hints, first person, in an action:   60 ticks "Pushing the chair in"
+hints, first person, in an action:   55 ticks "Putting the folder back"
+hints, first person, in an action:   46 ticks "Taking the folder"
+[PASS] the_hints_say_something_at_every_moment (384.16 ms)
+[PASS] the_other_view_keeps_everything (285.43 ms)
+palm: 1 tick a frame, no folder, close the drawer, left hand        0.000 mm at most in 37 frames
+palm: 1 tick a frame, no folder, open the drawer, left hand         5.485 mm at most in 37 frames
+palm: 1 tick a frame, no folder, pull the chair out, left hand      0.000 mm at most in 61 frames
+palm: 1 tick a frame, no folder, push the chair in, left hand       0.000 mm at most in 61 frames
+palm: 3 ticks a frame, no folder, close the drawer, left hand        0.000 mm at most in 36 frames
+palm: 3 ticks a frame, no folder, open the drawer, left hand         1.275 mm at most in 36 frames
+palm: 3 ticks a frame, no folder, pull the chair out, left hand      0.000 mm at most in 61 frames
+palm: 3 ticks a frame, no folder, push the chair in, left hand       0.000 mm at most in 60 frames
+palm: 1 tick a frame, with the folder, close the drawer, right hand       0.000 mm at most in 37 frames
+palm: 1 tick a frame, with the folder, open the drawer, right hand        5.485 mm at most in 37 frames
+palm: 1 tick a frame, with the folder, pull the chair out, right hand     0.000 mm at most in 61 frames
+palm: 1 tick a frame, with the folder, push the chair in, right hand      0.000 mm at most in 61 frames
+palm: 1 tick a frame, with the folder, take the folder, left hand         0.000 mm at most in 2 frames
+palm: 3 ticks a frame, with the folder, close the drawer, right hand       0.000 mm at most in 36 frames
+palm: 3 ticks a frame, with the folder, open the drawer, right hand        5.485 mm at most in 38 frames
+palm: 3 ticks a frame, with the folder, pull the chair out, right hand     0.000 mm at most in 60 frames
+palm: 3 ticks a frame, with the folder, push the chair in, right hand      0.000 mm at most in 60 frames
+palm: 3 ticks a frame, with the folder, take the folder, left hand         0.000 mm at most in 2 frames
+[PASS] the_palm_stays_on_its_grip_while_things_move (2040.30 ms)
+same input, third person: 2583 ticks, the same 6755 bytes of state in 5 runs
+same input, first person: 2370 ticks, the same 6807 bytes of state in 5 runs
+[PASS] the_same_input_gives_the_same_state (2155.93 ms)
+use while walking, keys: seated for 255 ticks with the push still on
+use while walking, pad: seated for 255 ticks with the push still on
+use while walking, touch: seated for 255 ticks with the push still on
+[PASS] use_pressed_while_walking_goes_through (434.35 ms)
+14 cases, 0 failed

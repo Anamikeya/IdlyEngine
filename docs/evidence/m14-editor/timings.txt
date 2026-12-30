@@ -1,0 +1,102 @@
+engine 'editor_interaction_tests', windows-msvc-release, Ryzen 7 5800X; five runs of two cases, one after another.
+All programs together had 48 to 87 % of the CPU just before (not a quiet PC), so these are upper sizes. Times are of the PC, not the phone.
+== run 1
+    21 Table edge.sit: 376 ticks, 144 ms, looks at 130 
+    22 Table edge.sit: 376 ticks, 18 ms, looks at 130 
+    23 Table edge.sit: 0 ticks, 3 ms, looks at 0 Something is in the way: its `when clear` line asks for an empty box there.
+    27 Chair.sit: 636 ticks, 34 ms, looks at 352 
+    27 Chair.pull: 95 ticks, 9 ms, looks at 19 
+    27 Chair.push: 95 ticks, 8 ms, looks at 19 Shown with spot out, which it needs.
+    35 Chest with a drawer.open: 80 ticks, 8 ms, looks at 19 
+    35 Chest with a drawer.close: 80 ticks, 8 ms, looks at 19 Shown with drawer open, which it needs.
+    49 Door.open: 157 ticks, 12 ms, looks at 19 
+    49 Door.close: 157 ticks, 14 ms, looks at 19 Shown with door open, which it needs.
+    58 Light switch.on: 140 ticks, 10 ms, looks at 52 
+    58 Light switch.off: 140 ticks, 9 ms, looks at 52 Shown with light on, which it needs.
+    77 Folder.take: 119 ticks, 10 ms, looks at 68 
+    77 Folder.read: 169 ticks, 17 ms, looks at 36 
+    77 Folder.put: 140 ticks, 13 ms, looks at 89 
+[PASS] every_action_of_the_room_is_previewed (403.98 ms)
+    92 entities asked in 4.439100 ms
+    2492 entities asked in 25.576600 ms
+[PASS] one_chair_among_three_hundred_is_found_wrong (238.09 ms)
+== run 2
+    21 Table edge.sit: 376 ticks, 143 ms, looks at 130 
+    22 Table edge.sit: 376 ticks, 18 ms, looks at 130 
+    23 Table edge.sit: 0 ticks, 2 ms, looks at 0 Something is in the way: its `when clear` line asks for an empty box there.
+    27 Chair.sit: 636 ticks, 34 ms, looks at 352 
+    27 Chair.pull: 95 ticks, 9 ms, looks at 19 
+    27 Chair.push: 95 ticks, 8 ms, looks at 19 Shown with spot out, which it needs.
+    35 Chest with a drawer.open: 80 ticks, 8 ms, looks at 19 
+    35 Chest with a drawer.close: 80 ticks, 9 ms, looks at 19 Shown with drawer open, which it needs.
+    49 Door.open: 157 ticks, 12 ms, looks at 19 
+    49 Door.close: 157 ticks, 14 ms, looks at 19 Shown with door open, which it needs.
+    58 Light switch.on: 140 ticks, 9 ms, looks at 52 
+    58 Light switch.off: 140 ticks, 11 ms, looks at 52 Shown with light on, which it needs.
+    77 Folder.take: 119 ticks, 10 ms, looks at 68 
+    77 Folder.read: 169 ticks, 17 ms, looks at 36 
+    77 Folder.put: 140 ticks, 13 ms, looks at 89 
+[PASS] every_action_of_the_room_is_previewed (406.15 ms)
+    92 entities asked in 4.328700 ms
+    2492 entities asked in 25.950400 ms
+[PASS] one_chair_among_three_hundred_is_found_wrong (241.50 ms)
+== run 3
+    21 Table edge.sit: 376 ticks, 142 ms, looks at 130 
+    22 Table edge.sit: 376 ticks, 18 ms, looks at 130 
+    23 Table edge.sit: 0 ticks, 3 ms, looks at 0 Something is in the way: its `when clear` line asks for an empty box there.
+    27 Chair.sit: 636 ticks, 35 ms, looks at 352 
+    27 Chair.pull: 95 ticks, 9 ms, looks at 19 
+    27 Chair.push: 95 ticks, 8 ms, looks at 19 Shown with spot out, which it needs.
+    35 Chest with a drawer.open: 80 ticks, 7 ms, looks at 19 
+    35 Chest with a drawer.close: 80 ticks, 8 ms, looks at 19 Shown with drawer open, which it needs.
+    49 Door.open: 157 ticks, 12 ms, looks at 19 
+    49 Door.close: 157 ticks, 14 ms, looks at 19 Shown with door open, which it needs.
+    58 Light switch.on: 140 ticks, 10 ms, looks at 52 
+    58 Light switch.off: 140 ticks, 9 ms, looks at 52 Shown with light on, which it needs.
+    77 Folder.take: 119 ticks, 10 ms, looks at 68 
+    77 Folder.read: 169 ticks, 17 ms, looks at 36 
+    77 Folder.put: 140 ticks, 13 ms, looks at 89 
+[PASS] every_action_of_the_room_is_previewed (399.83 ms)
+    92 entities asked in 4.295200 ms
+    2492 entities asked in 27.190700 ms
+[PASS] one_chair_among_three_hundred_is_found_wrong (240.27 ms)
+== run 4
+    21 Table edge.sit: 376 ticks, 145 ms, looks at 130 
+    22 Table edge.sit: 376 ticks, 18 ms, looks at 130 
+    23 Table edge.sit: 0 ticks, 2 ms, looks at 0 Something is in the way: its `when clear` line asks for an empty box there.
+    27 Chair.sit: 636 ticks, 34 ms, looks at 352 
+    27 Chair.pull: 95 ticks, 9 ms, looks at 19 
+    27 Chair.push: 95 ticks, 8 ms, looks at 19 Shown with spot out, which it needs.
+    35 Chest with a drawer.open: 80 ticks, 10 ms, looks at 19 
+    35 Chest with a drawer.close: 80 ticks, 8 ms, looks at 19 Shown with drawer open, which it needs.
+    49 Door.open: 157 ticks, 12 ms, looks at 19 
+    49 Door.close: 157 ticks, 14 ms, looks at 19 Shown with door open, which it needs.
+    58 Light switch.on: 140 ticks, 9 ms, looks at 52 
+    58 Light switch.off: 140 ticks, 10 ms, looks at 52 Shown with light on, which it needs.
+    77 Folder.take: 119 ticks, 10 ms, looks at 68 
+    77 Folder.read: 169 ticks, 17 ms, looks at 36 
+    77 Folder.put: 140 ticks, 13 ms, looks at 89 
+[PASS] every_action_of_the_room_is_previewed (402.48 ms)
+    92 entities asked in 4.498900 ms
+    2492 entities asked in 25.004700 ms
+[PASS] one_chair_among_three_hundred_is_found_wrong (237.94 ms)
+== run 5
+    21 Table edge.sit: 376 ticks, 143 ms, looks at 130 
+    22 Table edge.sit: 376 ticks, 18 ms, looks at 130 
+    23 Table edge.sit: 0 ticks, 3 ms, looks at 0 Something is in the way: its `when clear` line asks for an empty box there.
+    27 Chair.sit: 636 ticks, 35 ms, looks at 352 
+    27 Chair.pull: 95 ticks, 9 ms, looks at 19 
+    27 Chair.push: 95 ticks, 9 ms, looks at 19 Shown with spot out, which it needs.
+    35 Chest with a drawer.open: 80 ticks, 8 ms, looks at 19 
+    35 Chest with a drawer.close: 80 ticks, 8 ms, looks at 19 Shown with drawer open, which it needs.
+    49 Door.open: 157 ticks, 13 ms, looks at 19 
+    49 Door.close: 157 ticks, 14 ms, looks at 19 Shown with door open, which it needs.
+    58 Light switch.on: 140 ticks, 10 ms, looks at 52 
+    58 Light switch.off: 140 ticks, 10 ms, looks at 52 Shown with light on, which it needs.
+    77 Folder.take: 119 ticks, 10 ms, looks at 68 
+    77 Folder.read: 169 ticks, 18 ms, looks at 36 
+    77 Folder.put: 140 ticks, 14 ms, looks at 89 
+[PASS] every_action_of_the_room_is_previewed (405.64 ms)
+    92 entities asked in 5.478300 ms
+    2492 entities asked in 24.894600 ms
+[PASS] one_chair_among_three_hundred_is_found_wrong (240.26 ms)

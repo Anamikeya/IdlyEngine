@@ -1,0 +1,15 @@
+ENGINE_OBJECT 1
+character "Mannequin"
+upper_body "DEF-spine.001"
+# The left arm's joints, the axis its elbow opens about, and the middle of the closed hand, where its fingers point and
+# where its palm faces (slice 1b, docs/evidence/m14-hold).
+arm left "DEF-upper_arm.L" "DEF-forearm.L" "DEF-hand.L" bend -1 0 0 palm 0.032 0.092 0.005 fingers 0 1 0 faces 1 0 0
+# The left leg, the axis its knee opens about, and the clip it stands still in (slice 2b).
+leg left "DEF-thigh.L" "DEF-shin.L" "DEF-foot.L" "DEF-toe.L" bend -1 0 0 stand "Idle_Loop"
+mirror ".L" ".R"                            # joint pairs: a left-handed clip can be made right-handed
+reach low 0.00 to 0.70 "Crouch_Idle_Loop" left touch 0.40
+reach mid 0.70 to 1.10 "PickUp_Table" left touch 0.28
+reach high 1.10 to 1.60 "Interact" left touch 0.83
+state hands clean dirty
+posture sitting camera 1.15 cone 100 pitch 60
+posture lying camera 0.60 cone 90 pitch 80

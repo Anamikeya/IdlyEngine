@@ -1,0 +1,4 @@
+ended, exit 0: 252 functions, 59 tables and userdata reached
+not called: _G.collectgarbage, _G.engine.game.load_scene, _G.engine.game.lose, _G.engine.game.win, _G.log.info, _G.log.warn, _G.print
+_G.table.concat                                              ended, exit 0  took too long: more than 10000000 instructions in one call
+244 of 245 came back from every call, 0 crashed

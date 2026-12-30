@@ -1,4 +1,5 @@
 #include <engine/runtime/game_content.h>
+#include "clip_names.h"
 #include <engine/assets/skeleton.h>
 #include <engine/scripting/script_loader.h>
 #include <algorithm>
@@ -59,6 +60,16 @@ const assets::VirtualFileSystem &GameContent::packages() const {
         packages_scans_ = scans;
     }
     return packages_;
+}
+assets::HeldBytes GameContent::held_bytes() const {
+    assets::HeldBytes bytes;
+    if (database_) database_->count_held(bytes);
+    resources_.count_held(bytes);
+    return bytes;
+}
+std::string GameContent::asset_path(assets::AssetId id) const {
+    const auto meta = database_ ? database_->find(id) : std::nullopt;
+    return meta ? meta->path : assets::to_string(id);
 }
 Result<assets::PackageResolution> GameContent::resolve_package(std::string_view name) const { return packages().resolve(name); }
 std::string GameContent::package_name_of(assets::AssetId id) const { return packages().name_of(id).value_or(std::string{}); }
@@ -201,6 +212,24 @@ std::shared_ptr<const assets::AnimGraphData> GameContent::animgraph(const AssetR
     return loaded.value().data;
 }
 
+std::shared_ptr<const assets::ObjectData> GameContent::object(const AssetRef &ref, std::string &problem) const {
+    problem.clear();
+    const auto reason = [&](const std::string &why) -> std::shared_ptr<const assets::ObjectData> {
+        problem = "Object file '" + ref.path + "' cannot be used: " + why;
+        return nullptr;
+    };
+    if (ref.empty()) return nullptr;
+    if (!database_) return reason("there is no asset folder at " + folder_.generic_string());
+    const auto meta = asset_meta(ref);
+    if (!meta) return reason("it is not in the asset folder");
+    if (meta->type != assets::AssetType::Object) return reason("it is not an object file (.object)");
+    if (object_draft)
+        if (auto draft = object_draft(meta->id)) return draft;
+    auto loaded = database_->load_object(meta->id);
+    if (!loaded) return reason(loaded.error().message);
+    return loaded.value().data;
+}
+
 std::shared_ptr<const animation::Rig> GameContent::rig_for(const std::shared_ptr<const assets::MeshData> &data, std::string &problem) const {
     problem.clear();
     if (!data || data->skin.empty()) { problem = "has no skeleton"; return nullptr; }
@@ -241,7 +270,11 @@ std::shared_ptr<const animation::ClipSet> GameContent::clips_for(const EntityRec
     if (found != clip_sets_.end() && (found->second.model.lock() != data || found->second.source.lock() != source)) { clip_sets_.erase(found); found = clip_sets_.end(); }
     if (found == clip_sets_.end()) {
         ClipEntry entry{data, source, nullptr, {}};
-        if (auto built = animation::ClipSet::build(skeleton, source->skin, source->clips)) entry.clips = built.value();
+        auto keys = source;
+        if (database_ && std::ranges::any_of(source->clips, &assets::AnimationClip::keys_released))
+            if (const auto meta = asset_meta(a->clips.empty() ? m->mesh_asset : a->clips))
+                if (auto again = database_->read_mesh_again(meta->id)) keys = again.value();
+        if (auto built = animation::ClipSet::build(skeleton, keys->skin, keys->clips, [](std::string_view name) { return names(name, flinch_word); })) entry.clips = built.value();
         else entry.problem = built.error().message;
         found = clip_sets_.emplace(key, std::move(entry)).first;
     }
@@ -305,6 +338,7 @@ void GameContent::add_references(const Scene &scene, std::set<assets::AssetId> &
         if (const auto *p = e.get<ParticleEmitterComponent>()) add(p->effect);
         if (const auto *a = e.get<AnimatorComponent>()) { add(a->clips); add(a->graph); }
         for (const auto &k : e.colliders()) add(k.model);
+        if (const auto *i = e.get<InteractComponent>()) add(i->object);
     });
 }
 std::shared_ptr<const physics::TriangleSoup> GameContent::collision_geometry(const AssetRef &ref, std::string &problem) const {
@@ -356,6 +390,22 @@ std::size_t GameContent::release_unused(const std::set<assets::AssetId> &used) {
     std::erase_if(rigs_, [](const auto &entry) { return entry.second.model.expired(); });
     std::erase_if(flesh_, [](const auto &entry) { return entry.second.model.expired(); });
     std::erase_if(soups_, [](const auto &entry) { return entry.second.model.expired(); });
+    return freed;
+}
+
+std::size_t GameContent::release_clip_keys() {
+    if (!database_) return 0;
+    std::size_t freed = 0;
+    for (const auto &[key, entry] : clip_sets_) {
+        (void)key;
+        const auto source = entry.source.lock();
+        if (!source || !entry.clips || std::ranges::all_of(source->clips, &assets::AnimationClip::keys_released)) continue;
+        for (const auto &[ref, resolved] : resolved_)
+            if (std::get<2>(ref) == assets::AssetType::Mesh && resolved.mesh.index && resources_.find(resolved.mesh) == source) {
+                freed += database_->release_clip_keys(resources_.mesh_asset(resolved.mesh.index));
+                break;
+            }
+    }
     return freed;
 }
 

@@ -6,6 +6,7 @@
 
 #include "stub_host.h"
 
+#include <engine/remote/guide.h>
 #include <engine/scripting/api_model.h>
 #include <engine/scripting/script_loader.h>
 #include <engine/scripting/script_runtime.h>
@@ -449,6 +450,64 @@ ENGINE_TEST(the_checker_holds_the_stub_file_and_reads_all_of_it)
 	ENGINE_CHECK(std::set<std::string>(called.begin(), called.end()) == std::set<std::string>(api.callbacks.begin(), api.callbacks.end()));
 }
 
+// The MCP tool `guide` reads the stub file by itself, to show a function with its signature (Milestone 14, slice T3): the same names as
+// the checker has, each function with the same parameters, optional ones marked, and read-only fields said to be so.
+ENGINE_TEST(the_guide_knows_every_function_with_its_parameters)
+{
+	for (const auto& problem : engine::remote::guide::problems()) engine::test::report_failure(__FILE__, __LINE__, problem);
+	const auto dotted = [](std::string name) { std::ranges::replace(name, ':', '.'); return name; };
+	std::ifstream file(GAMEENGINE_TEST_LUA_STUBS, std::ios::binary);
+	const std::string text{std::istreambuf_iterator<char>(file), {}};
+	std::map<std::string, const engine::remote::guide::LuaName*> known;
+	std::set<std::string> names;
+	for (const auto& name : engine::remote::guide::lua_names()) {
+		known[name.name] = &name;
+		if (!names.insert(dotted(name.name)).second) engine::test::report_failure(__FILE__, __LINE__, "twice: " + name.name);
+	}
+	// `RaycastHit` and its like are no globals: the stub reader of this test leaves the ones without a value out.
+	for (const auto& name : stub_names(text))
+		if (!names.contains(name)) engine::test::report_failure(__FILE__, __LINE__, "the guide does not know " + name);
+
+	const ApiModel& api = check::engine_api();
+	std::size_t functions = 0, fields = 0;
+	for (const auto& function : api.functions) {
+		if (!function.checked && function.name != "print") continue; // Lua's own.
+		const auto found = known.find(function.name);
+		if (found == known.end()) {
+			engine::test::report_failure(__FILE__, __LINE__, "the guide does not know " + function.name);
+			continue;
+		}
+		// "name(" and each parameter as "a: " or "a?: ", in order.
+		const std::string& signature = found->second->signature;
+		std::size_t at = function.name.size() + 1;
+		ENGINE_CHECK(signature.starts_with(function.name + "("));
+		for (const auto& param : function.signature.params) {
+			const auto part = param.name + (param.optional ? "?: " : ": ");
+			const auto next = signature.find(part, at);
+			if (next == std::string::npos) {
+				engine::test::report_failure(__FILE__, __LINE__, "no \"" + part + "\" in " + signature);
+				break;
+			}
+			at = next + part.size();
+		}
+		ENGINE_CHECK_EQ(signature.find("): ") != std::string::npos, !function.returns.empty());
+		++functions;
+	}
+	for (const auto& owner : api.owners)
+		for (const auto& [name, member] : owner.members) {
+			if (member.kind != Member::Kind::Value || owner.kind == check::Owner::Kind::Library) continue;
+			const auto found = known.find(owner.name + "." + name);
+			if (found == known.end()) {
+				engine::test::report_failure(__FILE__, __LINE__, "the guide does not know " + owner.name + "." + name);
+				continue;
+			}
+			ENGINE_CHECK_EQ(found->second->about.starts_with("Read only"), member.read_only);
+			++fields;
+		}
+	ENGINE_CHECK(functions > 70);
+	ENGINE_CHECK(fields > 25);
+}
+
 ENGINE_TEST(a_stub_the_checker_cannot_follow_is_told)
 {
 	const auto problem = [](const std::string& text) {
@@ -567,9 +626,13 @@ ENGINE_TEST(functions_give_what_their_stubs_say)
 		std::vector<Try> silent;
 		for (const ApiFunction* function : engine_functions(api)) {
 			const std::string body = "return " + call(function->name, right_arguments(api, function->signature.params));
-			ENGINE_CHECK(function->returns.size() <= 1);
 			if (function->returns.empty()) silent.push_back({function->name, body});
-			else add(function->name, body, function->returns[0]);
+			else add(function->name, function->returns.size() == 1 ? body : "return (" + body.substr(7) + ")", function->returns[0]);
+			// Each of several values, and no more of them than the stub says.
+			for (std::size_t i = 1; i < function->returns.size(); ++i)
+				add(function->name + '#' + std::to_string(i + 1), "return (select(" + std::to_string(i + 1) + ", " + body.substr(7) + "))", function->returns[i]);
+			if (function->returns.size() > 1)
+				silent.push_back({function->name, "assert(select('#', " + body.substr(7) + ") == " + std::to_string(function->returns.size()) + ")"});
 		}
 		for (const Owner& owner : api.owners) {
 			if (owner.kind != Owner::Kind::Type) continue;
@@ -590,7 +653,7 @@ ENGINE_TEST(functions_give_what_their_stubs_say)
 		if (type.nil && !type.any && !nil_seen.contains(name)) engine::test::report_failure(__FILE__, __LINE__, name + " is never nil");
 	};
 	for (const ApiFunction* function : engine_functions(api))
-		if (!function->returns.empty()) check_nil(function->name, function->returns[0]);
+		for (std::size_t i = 0; i < function->returns.size(); ++i) check_nil(function->name + (i ? '#' + std::to_string(i + 1) : ""), function->returns[i]);
 	for (const Owner& owner : api.owners)
 		if (owner.kind == Owner::Kind::Type || owner.kind == Owner::Kind::Shape)
 			for (const auto& [name, member] : owner.members) check_nil(owner.name + "." + name, member.type);

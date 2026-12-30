@@ -133,6 +133,7 @@ void EditorUI::finish_package() {
         notify(Severity::Info, "Package Project: cancelled. The folder is as it was.");
         return;
     }
+    for (const auto &note : finished->notes) log(Severity::Warning, "Package Project: " + note);
     // The script checker's advice on the packaged scripts, which stopped nothing: a line each in the log, linked to its place.
     const auto lines = package::finding_lines(finished->script_findings, most_logged_findings);
     for (const auto &line : lines) {

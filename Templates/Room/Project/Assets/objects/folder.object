@@ -1,0 +1,44 @@
+ENGINE_OBJECT 1
+name "Folder"                               # its middle is its own zero; +Z is the side to take it by
+tag paper
+state pages shut open
+part cover "Folder Cover"
+part inside "Folder Open"                    # its cover is folded back under it, so it is no wider
+show cover pages shut
+show inside pages open
+size 0.23 0.02 0.31
+carry hand at 0 0.0746 -0.1065 rot 35 0 0   # the palm 2.5 cm in from its near edge, the fingers 35 degrees down: over a drawer's front
+carry view at 0.36 -0.36 0.52 rot 35 205 0   # first person: +X to the left, +Z ahead
+carry chest at 0 -0.10 0.33 rot 45 180 0     # to read: from between the shoulders, +X to the left, +Z ahead; its near edge down and to the reader
+point left_grip at -0.095 -0.022 0.03 rot 0 35 180   # under it, the palms up; its own +X is to the reader's right
+point right_grip at 0.095 -0.022 0.03 rot 0 -35 180
+page "Welcome\n\nThe house is small, but everything in it can be used: the chair, the table, the lamp, the door, and this folder.\n\nThe drawer of the chest was locked. It opens for whoever has read this."
+page "Before you go\n\nPut the folder into the drawer and shut it. Turn off the lamp.\n\nAnd yes, you may sit on the table."
+
+action take "Take the folder"
+  kind take
+  when self free
+  from standing sitting
+  uses hands
+  reach 0.6                                  # further from the feet than this the arm does not get
+  enter reach
+  take any at touch
+action read "Read the folder"
+  kind stay
+  when self held
+  from standing sitting
+  uses hands
+  hold_at chest
+  hand left left_grip
+  hand right right_grip
+  set pages open at 0.6                      # when it is there
+  read                                       # its pages, large, on the screen
+  after pages shut
+action put "Put the folder down"
+  kind put
+  when self held
+  from standing sitting
+  uses hands
+  reach 0.6
+  enter reach
+  put at touch                               # on the place they look at

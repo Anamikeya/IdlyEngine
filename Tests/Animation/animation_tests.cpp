@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -443,6 +444,57 @@ ENGINE_TEST(two_bone_ik_puts_the_end_of_a_leg_on_its_target)
 	ENGINE_CHECK(!system.set_ik(9, {TwoBoneIK{"hip", "ankle", "knee"}}));
 	ENGINE_CHECK(!system.set_ik(9, {TwoBoneIK{"hip", "knee", "toe"}}));
 	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {})));
+}
+
+// Milestone 14, slice 1c: a planted foot keeps its place and its turn while the body above it moves and turns.
+ENGINE_TEST(two_bone_ik_gives_the_end_joint_the_turn_it_is_asked_for)
+{
+	assets::MeshSkin leg;
+	leg.joints = {joint("hip", -1, {0, 2, 0}), joint("knee", 0, {0, -1, 0.05f}), joint("ankle", 1, {0, -1, -0.05f}), joint("toe", 2, {0, 0, 0.2f})};
+	const auto rig = rig_of(leg);
+	const auto clips = clips_of(rig, leg, {turn("stand", 3, 0, 0)});
+	AnimationSystem system;
+	auto in = animator(9, clips, "stand");
+	in.world[12] = 10;
+	system.set_animators({&in, 1});
+	TwoBoneIK chain;
+	chain.start = "hip";
+	chain.middle = "knee";
+	chain.end = "ankle";
+	chain.target = {10, 0.5, 0.3};
+	chain.pole = {0, 0, 1};
+	chain.bend_axis = {-1, 0, 0};
+	chain.end_rotation = {0, half, 0, half}; // A quarter turn about +Y: the toe, ahead at +Z, points to +X.
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0.5, 0.3, 2e-3); // The ankle is where it was asked to be all the same.
+	check_at(system.pose(9), 3, 0.2, 0.5, 0.3, 2e-3);
+	// No turn asked for: the ankle goes along with the shin, as before.
+	chain.end_rotation.reset();
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	ENGINE_CHECK_NEAR(position(system.pose(9), 3)[0], 0.0, 2e-3);
+	chain.end_rotation = {0, 1, 0, 1}; // Not of unit length.
+	ENGINE_CHECK(!system.set_ik(9, {chain}));
+	// A floor holds whatever the weight, for the end and for what goes along with it; and one that is lower changes nothing.
+	chain.end_rotation.reset();
+	chain.weight = 0;
+	chain.floor = TwoBoneIK::Floor{0.2, 0, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0.2, 0, 2e-3);
+	check_at(system.pose(9), 3, 0, 0.2, 0.2, 2e-3); // Turned as the clip has it.
+	ENGINE_CHECK(position(system.pose(9), 1)[2] > 0.3); // The knee goes to its own side.
+	chain.floor = TwoBoneIK::Floor{-1, 0.3, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 3, 0, 0.3, 0.2, 2e-3);
+	chain.floor = TwoBoneIK::Floor{-0.1, -0.1, {0, 0, 0.2}};
+	ENGINE_REQUIRE(static_cast<bool>(system.set_ik(9, {chain})));
+	system.update(0.016);
+	check_at(system.pose(9), 2, 0, 0, 0);
+	chain.floor->tip = std::numeric_limits<double>::infinity();
+	ENGINE_CHECK(!system.set_ik(9, {chain}));
 }
 
 ENGINE_TEST(the_scene_side_restarts_an_animator_only_when_its_authored_clip_changes)

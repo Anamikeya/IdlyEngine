@@ -4,6 +4,10 @@
 // engine_player --headless itself, with --capture, is run by headless_command_line_test.cmake.
 #include "engine/test/test.h"
 
+#if defined(GAMEENGINE_PROOF_PROJECT)
+#include "flow_project.h"
+#endif
+
 #include <engine/assets/asset_database.h>
 #include <engine/assets/content_pack.h>
 #include <engine/assets/importers.h>
@@ -115,6 +119,36 @@ ENGINE_TEST(the_sample_played_twice_with_the_same_input_gives_the_same_json)
 	ENGINE_CHECK(!contains(listed, "\"state\":\""));
 	// No wall clock or path in it.
 	ENGINE_CHECK(!contains(state, ":\\\\") && !contains(state, "Samples"));
+}
+
+// Milestone 14, slice 6c: a window's game loads its scene in steps, a headless one at once. The game that follows is the same,
+// and the number of steps shows nowhere in it.
+ENGINE_TEST(a_game_loaded_in_steps_gives_the_same_json_however_many_they_were)
+{
+	const auto at_once = run_sample(150);
+	const auto text = file_text(recorded_input);
+	for (const int steps : {1, 7, 40}) {
+		auto files = open_game_folder(sample);
+		ENGINE_REQUIRE(static_cast<bool>(files));
+		auto opened = PlayerGame::open(std::move(files.value()), false, {}, Loading::InSteps);
+		ENGINE_REQUIRE(static_cast<bool>(opened));
+		auto& game = *opened.value();
+		int prepared = 0;
+		game.set_preparer([&](const renderer::Frame&, const renderer::ResourceRegistry&, std::chrono::nanoseconds) { return double(++prepared) / steps; });
+		int updates = 0;
+		for (; game.loading() && updates < 5000; ++updates) game.update(std::chrono::milliseconds(16));
+		ENGINE_REQUIRE(!game.loading());
+		ENGINE_CHECK_EQ(prepared, steps);
+		game.update(std::chrono::milliseconds(16)); // The time of the last step, which is not played.
+		ENGINE_CHECK(updates >= steps); // One that asks for more time is given it in the next update.
+		HeadlessOptions options;
+		options.ticks = 600;
+		options.state_every = 150;
+		options.input = parse_ok(text, options.ticks);
+		std::ostringstream lines;
+		ENGINE_REQUIRE(static_cast<bool>(run_headless(game, options, lines)));
+		ENGINE_CHECK(lines.str() == at_once);
+	}
 }
 
 ENGINE_TEST(state_lines_come_every_n_ticks_and_match_a_single_run)
@@ -525,6 +559,8 @@ ENGINE_TEST(the_input_file_example_in_player_md_is_accepted)
 	// Milestone 11: the touch statements, on the shooter's layout.
 	ENGINE_CHECK(script.at(182).input.was_pressed(Action::Jump) && script.at(186).input.is_held(Action::Reload));
 	ENGINE_CHECK_NEAR(script.at(192).input.axis("move_y").value_or(0), 0.5, 1e-6);
+	// Milestone 14: a phone's tap and buttons.
+	ENGINE_CHECK(script.at(197).input.tap.has_value() && script.at(198).input.line.has_value() && script.at(200).input.line.has_value());
 }
 
 // Milestone 11, slice 3b: the state lists every animator with its graph's state, clip, fading clip and parameters. The
@@ -704,3 +740,260 @@ ENGINE_TEST(levels_of_detail_do_not_change_the_json)
 	fs::remove_all(copies);
 }
 #endif
+
+#if defined(GAMEENGINE_PROOF_PROJECT)
+namespace {
+struct FlowRun {
+	std::string error, state;
+	std::vector<std::string> said;
+};
+// The flow's room played with this input: "" when all went well, else why the run ended.
+FlowRun play_flow(const test::FlowProject& project, const std::string& input, std::uint64_t ticks)
+{
+	auto game = project.open();
+	HeadlessOptions options;
+	options.ticks = ticks;
+	options.state_every = 60;
+	options.input = parse_ok(input, ticks);
+	FlowRun out;
+	options.message = [&](const std::string& m) { out.said.push_back(m); };
+	std::ostringstream lines;
+	if (const auto ran = run_headless(*game, options, lines); !ran) out.error = ran.error().message;
+	out.state = lines.str();
+	return out;
+}
+} // namespace
+
+// Milestone 14, slice 2b: an input file says who uses what, and what must then be true.
+ENGINE_TEST(an_input_file_uses_things_and_says_what_it_expects)
+{
+	const test::FlowProject project("engine-headless-flow", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const std::string input = "tick 10: use \"chair\" sit\n"
+							  "tick 10: use \"chair\" sit as \"Ann\" # she is told so\n"
+							  "tick 10: expect actor \"Ann\" refused is in_use\n"
+							  "tick 10: expect actor step is approach\n"
+							  "tick 10: expect actor object is chair\n"
+							  "tick 300: expect actor posture is sitting\n"
+							  "tick 300: expect object \"chair\" spot is near\n"
+							  "tick 310: press MoveForward\n"
+							  "tick 311: expect actor step is leave\n"
+							  "tick 311: expect actor action is none within 200 ticks\n"
+							  "tick 480: expect object \"chair\" spot is out\n"
+							  "tick 480: expect actor hands is clean\n"
+							  "tick 490: use \"drawer\" open\n"
+							  "tick 490: expect object \"drawer\" drawer is open within 200 ticks\n";
+	const auto first = play_flow(project, input, 700), second = play_flow(project, input, 700);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+	ENGINE_CHECK(std::ranges::find(first.said, "line 2: Ann did not begin 'sit' on \"chair\": in_use, Somebody else is using it") != first.said.end());
+	const auto lines = lines_of(first.state);
+	ENGINE_REQUIRE(lines.size() == 12);
+	ENGINE_CHECK(contains(lines[4], "\"interactions\":{\"actors\":[{\"entity\":79,\"name\":\"Player\",\"posture\":\"sitting\",\"body\":{\"object\":\"chair\",\"entity\":27,\"action\":\"sit\",\"step\":\"loop\""));
+	ENGINE_CHECK(contains(lines[4], "\"name\":\"Ann\",\"posture\":\"standing\",\"body\":null,\"hands\":null,\"holding\":{\"left\":null,\"right\":null},\"states\":{\"hands\":\"clean\"},\"refused\":{\"why\":\"in_use\",\"text\":\"Somebody else is using it\"}}"));
+	ENGINE_CHECK(contains(lines[4], "\"key\":\"chair\",\"states\":{\"spot\":\"near\"},\"reserved\":[{\"what\":\"state\",\"name\":\"spot\",\"actor\":79}"));
+	ENGINE_CHECK(contains(lines.back(), "\"key\":\"drawer\",\"states\":{\"drawer\":\"open\",\"lock\":\"unlocked\"},\"reserved\":[]"));
+}
+
+// Milestone 14, slice 3a: what is in the hands is in the state, and who a script destroys lays it on the floor.
+ENGINE_TEST(what_is_held_is_in_the_state_and_left_behind_by_who_is_destroyed)
+{
+	// By a script, or killed: then the game's rules remove her.
+	for (const std::string end : {"destroy()", "damage(1000)"}) {
+		const test::FlowProject project("engine-headless-held", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE, [&](SceneSnapshot& scene) {
+			namespace fs = std::filesystem;
+			const auto assets = fs::temp_directory_path() / "engine-headless-held" / "Assets";
+			fs::copy_file(fs::path(GAMEENGINE_PROOF_PROJECT) / "Assets/objects/folder.object", assets / "Objects/folder.object");
+			std::ofstream(assets / "Objects/folder.object.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000002\n";
+			std::ofstream(assets / "Destroys.lua", std::ios::binary) << "local Destroys = {}\nfunction Destroys:tick(dt)\n  self.n = (self.n or 0) + 1\n"
+				"  if self.n == 700 then engine.find(\"Ann\"):" + end + " end\nend\nreturn Destroys\n";
+			std::ofstream(assets / "Destroys.lua.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000001\n";
+			for (auto& e : scene.entities) {
+				if (e.name == "Ann") e.components.behaviors.push_back({"health", {{"max", 50}}});
+				if (e.name != "Folder") continue;
+				InteractComponent i;
+				i.object = {0x5c0a1e5000000002u, "Objects/folder.object"};
+				i.key = "folder";
+				e.components.interact = i;
+			}
+			EntityRecord destroyer;
+			destroyer.id = scene.next_id++;
+			destroyer.name = "Destroyer";
+			ScriptComponent script;
+			script.script = {0x5c0a1e5000000001u, "Destroys.lua"};
+			destroyer.components.script = script;
+			scene.entities.push_back(destroyer);
+		});
+		const std::string input = "tick 5: expect object \"folder\" held is no\n"
+								  "tick 10: use \"folder\" take as \"Ann\"\n"
+								  "tick 10: expect object \"folder\" held is yes within 600 ticks\n"
+								  "tick 650: expect actor \"Ann\" left_hand is folder\n"
+								  "tick 650: expect actor \"Ann\" right_hand is none\n"
+								  "tick 699: expect object \"folder\" held is yes\n"
+								  "tick 702: expect object \"folder\" held is no\n"
+								  "tick 702: expect object \"folder\" place is none\n"
+								  "tick 702: expect \"Folder\" y below 0.02\n"
+								  "tick 702: expect \"Folder\" y above 0\n"
+								  "tick 710: expect no error\n"
+								  "tick 721: use \"folder\" take\n" // And from the floor somebody else has it.
+								  "tick 721: expect object \"folder\" held is yes within 600 ticks\n"
+								  "tick 1330: expect actor left_hand is folder\n";
+		const auto first = play_flow(project, input, 1380), second = play_flow(project, input, 1380);
+		if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+		ENGINE_CHECK(first.error.empty());
+		ENGINE_CHECK(first.state == second.state);
+		const auto lines = lines_of(first.state);
+		ENGINE_REQUIRE(lines.size() == 23);
+		ENGINE_CHECK(contains(lines[10], "\"holding\":{\"left\":\"folder\",\"right\":null}"));
+		ENGINE_CHECK(contains(lines[10], "\"held_by\":") && !contains(lines[10], "\"held_by\":null"));
+		ENGINE_CHECK(contains(lines[11], "\"held_by\":null,\"lies_in\":null"));
+	}
+}
+
+// Milestone 14, slice 2d: the same with nothing but the keys: what they are for, what the list says and what the state says of it. A
+// script sees no press that was for a thing, and every other.
+ENGINE_TEST(the_keys_use_what_is_in_front_and_scripts_see_only_what_is_left)
+{
+	const test::FlowProject project("engine-headless-choose", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE, [](SceneSnapshot& scene) {
+		const auto assets = std::filesystem::temp_directory_path() / "engine-headless-choose" / "Assets";
+		std::ofstream(assets / "Presses.lua", std::ios::binary) << "local Presses = {}\nfunction Presses:tick(dt)\n  local p = self.entity.position\n"
+			"  if engine.input.pressed(\"Interact\") then self.entity.position = p + Vec3(1, 0, 0) end\n"
+			"  if engine.input.held(\"Interact\") then self.entity.position = self.entity.position + Vec3(0, 0, 1) end\nend\nreturn Presses\n";
+		std::ofstream(assets / "Presses.lua.meta", std::ios::binary) << "version = 1\nid = 5c0a1e5000000001\n";
+		EntityRecord counter;
+		counter.id = scene.next_id++;
+		counter.name = "Presses";
+		counter.transform.position = {0, 50, 0};
+		ScriptComponent script;
+		script.script = {0x5c0a1e5000000001u, "Presses.lua"};
+		counter.components.script = script;
+		scene.entities.push_back(counter);
+	});
+	const std::string input = "tick 5: look 3000 0\n"
+							  "tick 10: expect actor target is none\n"
+							  "tick 10-14: hold Interact\n" // Nothing near: the script's.
+							  "tick 16: expect \"Presses\" x is 1\n"
+							  "tick 16: expect \"Presses\" z is 5\n"
+							  "tick 20: look -3000 0\n"
+							  "tick 25-60: axis move_x -1\n"
+							  "tick 80: expect actor target is chair\n"
+							  "tick 80: expect actor marked is sit\n"
+							  "tick 81: interact\n"
+							  "tick 81-90: hold Interact\n"
+							  "tick 81: expect actor posture is sitting within 400 ticks\n"
+							  "tick 82: expect actor object is chair\n"
+							  "tick 95: expect \"Presses\" x is 1\n"
+							  "tick 95: expect \"Presses\" z is 5\n"
+							  "tick 500: expect actor way_out is \"Stand up\"\n"
+							  "tick 501: interact\n"
+							  "tick 502: expect actor step is leave\n"
+							  "tick 502: expect actor posture is standing within 300 ticks\n"
+							  "tick 840: expect \"Presses\" x is 1\n";
+	const auto first = play_flow(project, input, 840), second = play_flow(project, input, 840);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+	const auto lines = lines_of(first.state);
+	ENGINE_REQUIRE(lines.size() == 14);
+	ENGINE_CHECK(contains(lines[7], "\"way_out\":{\"text\":\"Stand up\",\"marked\":"));
+	ENGINE_CHECK(contains(lines[7], "\"suspended\":false"));
+	ENGINE_CHECK(contains(lines[0], "\"target\":"));
+	const auto twice = parse_error("tick 5: interact next now\n");
+	ENGINE_CHECK(contains(twice, "interact stands alone, or with next"));
+	const auto range = parse_error("tick 5-9: interact\n");
+	ENGINE_CHECK(contains(range, "interact takes one tick"));
+}
+
+// Slice 2e: a finger on a line's own button, on the way out's, and a tap on the thing itself.
+ENGINE_TEST(buttons_and_taps_of_a_screen_come_from_an_input_file)
+{
+	const test::FlowProject project("engine-headless-touch", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const std::string input = "tick 25-60: axis move_x -1\n"
+							  "tick 80: expect actor target is chair\n"
+							  "tick 81: interact \"sit\"\n"
+							  "tick 81: expect actor posture is sitting within 400 ticks\n"
+							  "tick 500: interact leave\n"
+							  "tick 502: expect actor step is leave\n"
+							  "tick 502: expect actor posture is standing within 300 ticks\n"
+							  "tick 850: interact \"fly\"\n"
+							  "tick 852: expect actor action is none\n";
+	const auto first = play_flow(project, input, 860), second = play_flow(project, input, 860);
+	if (!first.error.empty()) std::fprintf(stderr, "%s\n", first.error.c_str());
+	ENGINE_CHECK(first.error.empty());
+	ENGINE_CHECK(first.state == second.state);
+
+	const auto parsed = InputScript::parse("tick 7: tap 0.1 -0.2\ntick 8: interact leave\ntick 9: interact \"sit\"\n", 20);
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	const auto& script = parsed.value();
+	ENGINE_CHECK(!script.empty());
+	const auto tapped = script.at(7).input, left = script.at(8).input, sat = script.at(9).input, after = script.at(10).input;
+	ENGINE_REQUIRE(tapped.tap.has_value() && left.line.has_value() && sat.line.has_value());
+	ENGINE_CHECK((*tapped.tap == gameplay::ScreenPoint{0.1, -0.2}));
+	ENGINE_CHECK((*left.line == gameplay::TouchedLine{}));
+	ENGINE_CHECK((*sat.line == gameplay::TouchedLine{0, "sit"}));
+	ENGINE_CHECK(!after.tap && !after.line);
+	const auto one = parse_error("tick 5: tap 0.1\n"), above = parse_error("tick 5: tap 0 1.5\n"), range = parse_error("tick 5-9: tap 0 0\n");
+	ENGINE_CHECK(contains(one, "tap takes a place in the picture"));
+	ENGINE_CHECK(contains(above, "up is -1 to 1"));
+	ENGINE_CHECK(contains(range, "tap takes one tick"));
+	const auto two = parse_error("tick 5: interact \"sit\" now\n"), empty = parse_error("tick 5: interact \"\"\n");
+	ENGINE_CHECK(contains(two, "interact stands alone"));
+	ENGINE_CHECK(contains(empty, "interact stands alone"));
+}
+
+ENGINE_TEST(an_expectation_that_fails_ends_a_headless_run_and_says_what_was_there)
+{
+	const test::FlowProject project("engine-headless-flow-fails", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const auto fails = [&](const std::string& input, const std::string& start, const std::string& part) {
+		const auto run = play_flow(project, input, 120);
+		if (!run.error.starts_with(start) || !contains(run.error, part)) std::fprintf(stderr, "unexpected: %s\n", run.error.c_str());
+		ENGINE_CHECK(run.error.starts_with(start) && contains(run.error, part));
+		return run;
+	};
+	const auto run = fails("tick 5: use \"chair\" sit\ntick 30: expect object \"chair\" spot is near\n", "line 2: tick 30: expected object \"chair\" spot is near; it was \"out\"", "");
+	ENGINE_CHECK(lines_of(run.state).back().starts_with("{\"tick\":30,")); // The state it ended with, and no tick more.
+	fails("tick 5: use \"chair\" sit as \"Ann\"\ntick 6: use \"chair\" sit\ntick 6: expect actor posture is sitting within 20 ticks\n", "line 3: tick 26: expected actor posture is sitting at some tick from 6 to 26; it was \"standing\"",
+		"the last thing it was to do did not happen: in_use, \"Somebody else is using it\"");
+	// What the scene does not have is a mistake, and told with what it has.
+	fails("tick 5: use \"chir\" sit\n", "line 1: there is no object with the key \"chir\"", "did you mean \"chair\"?");
+	fails("tick 5: use \"bench\" sit\n", "line 1: there is no object with the key \"bench\": there are \"chair\", \"drawer\", \"bell\"", "");
+	fails("tick 5: use \"chair\" sitt\n", "line 1: the object \"chair\" has no action 'sitt': it has sit", "did you mean \"sit\"?");
+	fails("tick 5: use \"chair\" sit as \"Anne\"\n", "line 1: there is no character named \"Anne\"", "did you mean \"Ann\"?");
+	fails("tick 5: expect object \"chir\" spot is near\n", "line 1: tick 5: there is no object with the key \"chir\"", "chair");
+	fails("tick 5: expect object \"chair\" sopt is near\n", "line 1: tick 5: the object \"chair\" has no 'sopt': it has spot", "");
+	fails("tick 5: expect object \"chair\" spot is under\n", "line 1: tick 5: 'spot' of the object \"chair\" is never \"under\": its values are out, near", "");
+	fails("tick 5: expect actor mood is good\n", "line 1: tick 5: \"Player\" has no 'mood'", "posture");
+	// Other checks of a script test do here too.
+	fails("tick 5: expect \"Player\" y above 3\n", "line 1: tick 5: expected \"Player\" y above 3; it was ", "");
+	// A scene without anything to use.
+	auto game = open_folder(sample);
+	HeadlessOptions options;
+	options.ticks = 10;
+	options.input = parse_ok("tick 5: use \"chair\" sit\n", 10);
+	std::ostringstream lines;
+	const auto ran = run_headless(*game, options, lines);
+	ENGINE_REQUIRE(!ran);
+	ENGINE_CHECK(contains(ran.error().message, "line 1: the scene has nothing that can be used"));
+}
+#endif
+
+ENGINE_TEST(mistakes_in_use_and_expect_lines_are_named_with_their_line)
+{
+	const auto check = [](const std::string& text, const std::string& part, std::uint64_t last = InputScript::no_limit) {
+		const auto message = parse_error(text, last);
+		if (!message.starts_with("line 2: ") || !contains(message, part)) std::fprintf(stderr, "unexpected: %s\n", message.c_str());
+		ENGINE_CHECK(message.starts_with("line 2: ") && contains(message, part));
+	};
+	const std::string before = "tick 1: hold Fire\n";
+	check(before + "tick 5: use \"chair\"\n", "use takes an object's key and one of its actions");
+	check(before + "tick 5: use \"chair\" sit Ann\n", "use takes an object's key");
+	check(before + "tick 5: use \"chair\" sit for \"Ann\"\n", "use takes an object's key");
+	check(before + "tick 5: use \"chair sit\n", "missing its closing");
+	check(before + "tick 5-9: use \"chair\" sit\n", "use takes one tick");
+	check(before + "tick 5: expect\n", "nothing after 'expect'");
+	check(before + "tick 5: expect object drawer is open\n", "'object' needs the object's key in quotes");
+	check(before + "tick 5: expect object \"drawer\"\n", "one of the object's states");
+	check(before + "tick 5: expect actor\n", "'actor' needs posture");
+	check(before + "tick 90: expect actor posture is sitting within 60 ticks\n", "decided on tick 150, after the last tick, 120 (--ticks)", 120);
+	ENGINE_CHECK(!parse_ok(before + "tick 100000: expect game score is 3\n").checks().empty()); // No ten minutes here.
+}

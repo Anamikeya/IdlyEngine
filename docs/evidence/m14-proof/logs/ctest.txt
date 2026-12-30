@@ -1,0 +1,44 @@
+The full suite on the final code, 2026-12-27, Ryzen 7 5800X, RTX 3080; the processor's load 28 % just before (other programs) and 43 % just after.
+An excerpt: the summary ctest prints.
+
+100% tests passed, 0 tests failed out of 1461
+
+Label Time Summary:
+animation;unit                    =   8.34 sec*proc (58 tests)
+assets;unit                       =  12.38 sec*proc (103 tests)
+dead_signal;unit                  =   0.69 sec*proc (16 tests)
+editor                            =   1.24 sec*proc (1 test)
+editor;animation;unit             =   0.61 sec*proc (10 tests)
+editor;assets;unit                =   0.42 sec*proc (8 tests)
+editor;effects;unit               =   0.48 sec*proc (11 tests)
+editor;gameplay;unit              =   5.40 sec*proc (7 tests)
+editor;integration                =  98.94 sec*proc (78 tests)
+editor;physics;unit               =   0.54 sec*proc (8 tests)
+editor;player;integration         =  13.54 sec*proc (7 tests)
+editor;scripting;integration      =  32.45 sec*proc (49 tests)
+editor;scripting;unit             =   2.68 sec*proc (29 tests)
+editor;smoke                      =   0.10 sec*proc (3 tests)
+editor;unit                       =  36.07 sec*proc (289 tests)
+effects;unit                      =   0.50 sec*proc (15 tests)
+gameplay;integration              =   6.43 sec*proc (93 tests)
+gameplay;physics;integration      =   2.48 sec*proc (59 tests)
+gameplay;unit                     =   0.70 sec*proc (21 tests)
+horde;unit                        =  14.25 sec*proc (29 tests)
+integration                       =   7.38 sec*proc (2 tests)
+integration;smoke                 =   0.04 sec*proc (1 test)
+networking;gns                    =  11.69 sec*proc (9 tests)
+networking;unit                   =   3.04 sec*proc (62 tests)
+online;unit                       =   0.24 sec*proc (7 tests)
+package                           =   1.24 sec*proc (1 test)
+package;integration               =   7.74 sec*proc (16 tests)
+physics;integration               =   6.41 sec*proc (80 tests)
+physics;unit                      =   1.98 sec*proc (58 tests)
+player                            =   6.14 sec*proc (1 test)
+player;integration                =  40.71 sec*proc (44 tests)
+renderer;integration              =  36.94 sec*proc (23 tests)
+runtime;integration               =   9.97 sec*proc (42 tests)
+scripting;gameplay;integration    =   7.31 sec*proc (72 tests)
+scripting;unit                    =  18.51 sec*proc (113 tests)
+unit                              =   1.90 sec*proc (35 tests)
+
+Total Test time (real) =  73.84 sec

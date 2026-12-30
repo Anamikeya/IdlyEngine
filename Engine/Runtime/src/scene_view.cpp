@@ -62,26 +62,56 @@ std::optional<animation::JointMatrix> SceneView::joint_model(EntityId id, std::s
 std::array<double, 16> SceneView::attachment_correction(EntityId id, const std::function<std::optional<EntityRecord>(EntityId)> &records) const {
     // Each attachment moves its subtree by W(parent) * joint * W(parent)^-1; outer ones apply first (Milestone 5, D2).
     // In a frame's view W is the parent where the frame draws it, so the item follows the drawn parent and joint.
-    std::vector<std::pair<EntityId, std::string>> attachments;
+    std::vector<Link> attachments;
     std::set<EntityId> seen;
     for (auto record = records(id); record && seen.insert(record->id).second; record = record->parent ? records(record->parent) : std::nullopt)
-        if (record->components.attach && record->parent) attachments.emplace_back(record->parent, record->components.attach->bone);
+        if (auto held = drawing_.held ? drawing_.held(record->id) : std::nullopt) attachments.push_back({record->id, {}, std::move(held)});
+        else if (record->components.attach && record->parent) attachments.push_back({record->parent, record->components.attach->bone, {}});
     return correction_of(attachments);
 }
 std::array<double, 16> SceneView::attachment_correction(EntityId id) const {
-    std::vector<std::pair<EntityId, std::string>> attachments;
+    std::vector<Link> attachments;
     // A committed scene has no cycles, so the way up ends.
     for (auto e = scene_.view(id); e; e = e->parent() ? scene_.view(e->parent()) : std::nullopt)
-        if (const auto *attach = e->get<AttachToBoneComponent>(); attach && e->parent()) attachments.emplace_back(e->parent(), attach->bone);
+        if (auto held = drawing_.held ? drawing_.held(e->id()) : std::nullopt) attachments.push_back({e->id(), {}, std::move(held)});
+        else if (const auto *attach = e->get<AttachToBoneComponent>(); attach && e->parent()) attachments.push_back({e->parent(), attach->bone, {}});
     return correction_of(attachments);
 }
-std::array<double, 16> SceneView::correction_of(const std::vector<std::pair<EntityId, std::string>> &attachments) const {
+std::array<double, 16> SceneView::correction_of(const std::vector<Link> &attachments) const {
     if (attachments.empty()) return animation::identity;
     glm::dmat4 correction(1);
     for (auto it = attachments.rbegin(); it != attachments.rend(); ++it) {
-        const auto joint = joint_model(it->first, it->second);
-        auto parent = drawing_.world ? drawing_.world(it->first) : std::nullopt;
-        if (!parent) parent = scene_.world_transform(it->first);
+        const auto placed = [&](EntityId id) {
+            auto world = drawing_.world ? drawing_.world(id) : std::nullopt;
+            return world ? world : scene_.world_transform(id);
+        };
+        if (it->held) { // Whatever the scene says of its place goes: it is where the hand has it, in its own size.
+            const auto &h = *it->held;
+            const auto base = placed(h.base), thing = placed(it->parent);
+            const auto joint = h.joint.empty() ? std::optional(animation::JointMatrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}) : joint_model(h.base, h.joint);
+            if (!base || !thing || !joint) continue;
+            const auto stiff = [](const glm::dmat4 &m) {
+                glm::dmat4 out(m);
+                for (int i = 0; i < 3; ++i) out[i] /= std::max(glm::length(glm::dvec3(m[i])), 1e-9);
+                return out;
+            };
+            const glm::dmat4 there = correction * glm::make_mat4(base->matrix.data()) * glm::dmat4(glm::make_mat4(joint->data()));
+            glm::dmat4 at = stiff(there) * glm::make_mat4(h.in.data());
+            if (h.share < 1) {
+                const glm::dmat4 from = glm::make_mat4(h.from.data());
+                const double t = h.share;
+                const glm::dvec3 a(from[3]), b = a + glm::dvec3(0, h.over, 0), c(at[3]);
+                const auto turn = glm::slerp(glm::quat_cast(from), glm::quat_cast(at), std::clamp(t * 1.5 - 0.5, 0.0, 1.0));
+                at = glm::mat4_cast(turn);
+                at[3] = glm::dvec4((a * (1 - t) + b * t) * (1 - t) + (b * (1 - t) + c * t) * t, 1);
+            }
+            const glm::dmat4 now = glm::make_mat4(thing->matrix.data());
+            glm::dvec3 scale(glm::length(glm::dvec3(now[0])), glm::length(glm::dvec3(now[1])), glm::length(glm::dvec3(now[2])));
+            correction = glm::scale(at, scale) * glm::inverse(now);
+            continue;
+        }
+        const auto joint = joint_model(it->parent, it->bone);
+        const auto parent = placed(it->parent);
         if (!joint || !parent) continue; // An unknown joint leaves it on its parent.
         const auto w = glm::make_mat4(parent->matrix.data());
         correction = correction * w * glm::dmat4(glm::make_mat4(joint->data())) * glm::inverse(w);

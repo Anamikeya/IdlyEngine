@@ -1,0 +1,11 @@
+{
+	"runtime.version": "Lua 5.4",
+	"runtime.builtin": {
+		"io": "disable",
+		"os": "disable",
+		"debug": "disable",
+		"package": "disable"
+	},
+	"workspace.library": ["EngineApi"],
+	"diagnostics.globals": ["engine", "log", "Vec3", "Color", "Quat", "Entity", "Asset"]
+}

@@ -9,15 +9,27 @@
 # The player finds its materials in materials\ beside it and its game in <exe name>.pak: no build path is compiled in.
 add_library(engine_player_core STATIC
 	include/engine/player/headless.h
+	include/engine/player/interaction_proof.h
 	include/engine/player/log_file.h
+	include/engine/player/memory_fill.h
+	include/engine/player/picture_timing.h
 	include/engine/player/player_game.h
+	include/engine/player/resume_when_back.h
 	include/engine/player/run_logs.h
+	include/engine/player/script_test.h
+	include/engine/player/test_check.h
+	src/input_checks.h
+	src/input_words.h
 	include/engine/player/user_settings.h
 	src/headless.cpp
+	src/interaction_proof.cpp
 	src/input_script.cpp
 	src/log_file.cpp
+	src/memory_fill.cpp
+	src/picture_timing.cpp
 	src/player_game.cpp
 	src/run_logs.cpp
+	src/script_test.cpp
 	src/user_settings.cpp
 )
 target_include_directories(engine_player_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -28,6 +40,7 @@ set_target_properties(engine_player_core PROPERTIES FOLDER "Engine")
 # The HUD and the UI map need only ImGui's core, so the Android game draws them too (Milestone 8).
 add_library(engine_play_hud STATIC
 	include/engine/player/game_hud.h
+	include/engine/player/page_picture.h
 	include/engine/player/ui_map.h
 	src/game_hud.cpp
 	src/ui_map.cpp
@@ -66,6 +79,26 @@ endforeach()
 add_custom_target(player_materials DEPENDS ${ENGINE_PLAYER_MATERIAL_COPIES})
 add_dependencies(player_materials editor_materials)
 add_dependencies(engine_player player_materials)
+
+# The interaction proof's project beside the player (Milestone 14), for engine_player --interaction-proof: the files of
+# Samples/InteractionProof and the Physics Shooter's mannequin, which is not in the repository a second time.
+set(ENGINE_PROOF_DIR "${CMAKE_SOURCE_DIR}/Samples/InteractionProof")
+set(ENGINE_PROOF_OUT "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof")
+file(GLOB_RECURSE ENGINE_PROOF_FILES CONFIGURE_DEPENDS RELATIVE "${ENGINE_PROOF_DIR}" "${ENGINE_PROOF_DIR}/Assets/*" "${ENGINE_PROOF_DIR}/Scenes/*.scene" "${ENGINE_PROOF_DIR}/Tests/*.test")
+list(APPEND ENGINE_PROOF_FILES Game.project ASSET_LICENSES.md)
+set(ENGINE_PROOF_COPIES)
+foreach(name IN LISTS ENGINE_PROOF_FILES)
+	add_custom_command(OUTPUT "${ENGINE_PROOF_OUT}/${name}"
+		COMMAND "${CMAKE_COMMAND}" -E copy "${ENGINE_PROOF_DIR}/${name}" "${ENGINE_PROOF_OUT}/${name}"
+		DEPENDS "${ENGINE_PROOF_DIR}/${name}" VERBATIM)
+	list(APPEND ENGINE_PROOF_COPIES "${ENGINE_PROOF_OUT}/${name}")
+endforeach()
+set(ENGINE_PROOF_MANNEQUIN "${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter/Assets/models/Mannequin.glb")
+add_custom_command(OUTPUT "${ENGINE_PROOF_OUT}/Assets/models/Mannequin.glb"
+	COMMAND "${CMAKE_COMMAND}" -E copy "${ENGINE_PROOF_MANNEQUIN}" "${ENGINE_PROOF_OUT}/Assets/models/Mannequin.glb"
+	DEPENDS "${ENGINE_PROOF_MANNEQUIN}" VERBATIM)
+add_custom_target(interaction_proof_project DEPENDS ${ENGINE_PROOF_COPIES} "${ENGINE_PROOF_OUT}/Assets/models/Mannequin.glb")
+add_dependencies(engine_player interaction_proof_project)
 
 # What Package Project puts beside the player besides the game (decision 3, D5), beside the editor, where it looks:
 #   msvc-runtime\             Visual Studio's C++ runtime DLLs, from the Redist folder that matches the compiler, as

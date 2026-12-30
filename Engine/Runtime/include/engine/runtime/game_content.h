@@ -42,6 +42,7 @@ public:
     // A material or effect being edited, which wins over its file; the editor sets these, a game leaves them empty.
     std::function<const assets::MaterialData *(assets::AssetId)> material_draft;
     std::function<const assets::EffectData *(assets::AssetId)> effect_draft;
+    std::function<std::shared_ptr<const assets::ObjectData>(assets::AssetId)> object_draft; // Null: none.
 
     // Forgets everything and mounts `folder` as /Game, cataloguing it when it exists. It may not exist yet.
     Result<void> open(const std::filesystem::path &folder);
@@ -85,6 +86,9 @@ public:
     // unchanged, new data for a new revision. Null with the reason in `problem`.
     std::shared_ptr<const assets::AnimGraphData> animgraph(const AssetRef &, std::string &problem) const;
 
+    // The object or character file a reference names (Milestone 14), loading it if needed. Null with the reason in `problem`.
+    std::shared_ptr<const assets::ObjectData> object(const AssetRef &, std::string &problem) const;
+
     // ---- What models give animation and ragdolls, kept until their model data is freed ----
     std::shared_ptr<const animation::Rig> rig_for(const std::shared_ptr<const assets::MeshData> &, std::string &problem) const;
     // The clips an entity's animator plays, bound to its model's skeleton; null with the reason in `problem`.
@@ -103,6 +107,17 @@ public:
     void add_references(const Scene &, std::set<assets::AssetId> &used) const;
     // Frees the CPU data of every asset not in `used`; a later reference loads it again. Returns how many were freed.
     std::size_t release_unused(const std::set<assets::AssetId> &used);
+
+    // Frees the keys the clips built so far were made from (Milestone 14, slice 6c): what plays them needs the built ones
+    // alone. A host that shows or plays models' clips itself, as the editor does, does not call this. Clips asked for later on
+    // another skeleton read the model's file again. Returns the bytes freed.
+    std::size_t release_clip_keys();
+
+    // The main memory the decoded models, textures and environments take, of the catalogue's cache and the renderer's
+    // copies, which mostly are the same data and count once (Milestone 14, slice 0).
+    assets::HeldBytes held_bytes() const;
+    // An asset's path in the asset folder, or its id when it is not catalogued.
+    std::string asset_path(assets::AssetId) const;
 
     // ---- Scripts ----
     // Scripts by package name, through /Game, and the name a scene's script reference loads by.

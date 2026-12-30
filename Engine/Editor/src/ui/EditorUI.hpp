@@ -17,10 +17,13 @@
 #include <engine/editor/RemoteTools.hpp>
 #include <engine/editor/ScriptCheckView.hpp>
 #include <engine/editor/ScriptDebugView.hpp>
+#include <engine/editor/InteractionView.hpp>
 #include <engine/editor/ScriptProfileView.hpp>
 #include <engine/runtime/project_templates.h>
 #include <engine/renderer/DesktopRenderer.hpp>
+#include <engine/player/game_hud.h>
 #include <engine/player/game_input.h>
+#include <engine/player/run_logs.h>
 #include <engine/player/ui_map.h>
 #include <TextEditor.h>
 #include <glm/glm.hpp>
@@ -354,6 +357,22 @@ struct EditorUI {
     // Where each Horde Spawner's agents appear, drawn on the ground while editing.
     void horde_guides_overlay(ImVec2 origin, ImVec2 size);
     std::string horde_fields() const;
+    // ---- Interactive objects (Milestone 14, slice 5a) ----
+    // The selected object's actions and points, what is wrong with them, and a preview; without one, the scene's objects.
+    void interactions_panel();
+    void preview_controls();
+    void make_interactive(EntityId);
+    void place_object_dialog();
+    // Its points in the picture. The one under the mouse, for a click.
+    std::optional<SpotRef> spot_overlay(ImVec2 origin, ImVec2 size);
+    bool spot_gizmo(ImVec2 origin, ImVec2 size); // False when no point is selected: the entity's gizmo is shown.
+    void gizmo_camera(float (&view)[16], float (&projection)[16]) const; // The view, as ImGuizmo wants it.
+    std::string interaction_fields() const;
+    void interact_section(); // The Inspector's.
+    InteractionView interactions;
+    bool spot_dragged = false; // The gizmo in use has a point, not an entity.
+    std::array<char, 128> interact_key{};
+    EntityId interact_key_of = 0;
     // The Script Performance panel (Milestone 13): what each script costs, in Play and after Stop.
     void script_profile_panel();
     void script_profile_table();
@@ -429,6 +448,7 @@ struct EditorUI {
     void import_file(const std::filesystem::path &file);
     void finish_imports();
     void viewport();
+    player::HudPage read_picture; // Of the page that is read in Play.
     // The game's HUD, and the choices it offers: a click on the view starts or resumes and takes the mouse.
     void game_overlay(const gameplay::Game &game, ImVec2 origin, ImVec2 size, bool hovered);
     void stop_play();
@@ -448,7 +468,7 @@ struct EditorUI {
     AssetSource asset_source = AssetSource::All;
     std::string asset_folder;
     std::array<char, 128> asset_search{}, asset_field_search{};
-    std::array<bool, 7> asset_chips{};
+    std::array<bool, 8> asset_chips{};
     bool asset_list_view = false;
     assets::AssetId asset_scroll_to;
     bool asset_drawer_open = false, asset_drawer_focus = false;
@@ -545,7 +565,7 @@ struct EditorUI {
     // ---- Panels and layouts ----
     bool show_toolbar = true, show_hierarchy = true, show_inspector = true, show_lighting = true, show_material = true, show_assets = true, show_console = true;
     // The Animation panel floats, closed until asked for: the right-hand dock's tabs would no longer fit.
-    bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false;
+    bool show_effect = true, show_animation = false, focus_animation = false, show_horde = false, focus_horde = false, show_interactions = false, focus_interactions = false, place_object_prompt = false;
     bool show_script_profile = false, focus_script_profile = false; // Floats too, closed until asked for: its table is wide.
     // Beside the Inspector, closed until a script is stopped. Raised: in front of the other tabs without taking the keyboard.
     bool show_debugger = false, focus_debugger = false, raise_debugger = false;
@@ -564,7 +584,9 @@ struct EditorUI {
         double edited_at = 0;                                // ImGui time of the latest change.
         std::size_t seen_undo = 0;
         std::optional<scripting::ScriptInfo> declares;       // From the last check that passed.
+        bool object = false;                                 // An object file (.object, Milestone 14); `graph` is set too: no Lua.
         bool graph = false;                                  // An animation graph (.animgraph), not a Lua script (Milestone 11).
+        std::shared_ptr<const assets::ObjectData> object_check; // An object file's last check that passed.
         std::optional<EditorSession::GraphCheck> graph_check; // A graph's last check that passed.
         std::string problem;                                 // From the last check that failed.
         int problem_line = 0;
@@ -589,7 +611,7 @@ struct EditorUI {
     std::string pending_layout; // ImGui settings to load before the next frame.
     std::string saved_panels;   // Which panels were open when settings were last saved.
     // Their names in editor.ini, in panel_flags()' order. New ones go at the end: a saved layout tells them by place.
-    static constexpr std::array panel_keys{"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde", "script_performance", "script_debugger"};
+    static constexpr std::array panel_keys{"toolbar", "hierarchy", "inspector", "lighting", "material", "assets", "console", "message_log", "effect", "animation", "script", "horde", "script_performance", "script_debugger", "interactions"};
     std::array<bool *, panel_keys.size()> panel_flags();
     void layout_dialog();
     std::vector<std::string> saved_layouts() const;

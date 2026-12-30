@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,7 @@ enum class AssetType : std::uint8_t {
 	Effect, // .effect: text, see parse_effect
 	Script, // .lua: text that Engine/Scripting runs; the database only catalogues it
 	AnimGraph, // .animgraph: text, see parse_animgraph
+	Object,    // .object: text, what a kind of thing or a character is, see object_file.h
 };
 
 [[nodiscard]] const char* to_string(AssetType type) noexcept;
@@ -49,6 +51,15 @@ enum class AssetType : std::uint8_t {
 
 // The most levels of detail a model may have, the model itself among them.
 inline constexpr std::uint32_t max_mesh_levels = 4;
+
+// How strongly a texture is compressed when a game is packed (Milestone 14, slice 6a); docs/PLAYER.md has the sizes.
+enum class TextureCompress : std::uint8_t {
+	Auto,  // What suits its use.
+	High,  // Nearer to the original, and larger.
+	Small, // Smaller, and further from it.
+	Off,   // Packed as it is.
+};
+[[nodiscard]] const char* to_string(TextureCompress compress) noexcept;
 
 struct ImportSettings {
 	// Uniform factor applied to OBJ positions (e.g. 0.01 for centimetre exports). Finite and > 0.
@@ -59,6 +70,10 @@ struct ImportSettings {
 	std::uint32_t lod_count = 1; // 1 to max_mesh_levels, the model itself among them.
 	float lod_ratio = 0.5f;      // The share of the level before's triangles each aims for; above 0, below 1.
 	float lod_error = 0.01f;     // The most a level may stray from the model, as a share of its longest side; above 0, at most 1.
+	// Only for packing a game whose Game.project says `textures compressed`: an image's own, or for all images inside a model.
+	TextureCompress texture_compress = TextureCompress::Auto;
+	std::optional<TextureCompress> texture_compress_normals; // For normal maps alone; without it, as texture_compress.
+	std::uint32_t texture_max_size = 0; // The longest side, in texels, that a larger one is made smaller to; 0: as it is.
 
 	friend bool operator==(const ImportSettings&, const ImportSettings&) = default;
 };
@@ -239,6 +254,8 @@ struct AnimationClip {
 	std::string name;              // Unique within the model.
 	float duration = 0;            // Seconds: the last key's time. 0 for a single pose.
 	std::vector<JointTrack> tracks; // One per joint of the skeleton.
+	// The tracks were freed once an animation had been built from them (AssetDatabase::release_clip_keys).
+	bool keys_released = false;
 	friend bool operator==(const AnimationClip&, const AnimationClip&) = default;
 };
 
@@ -268,6 +285,8 @@ enum class TextureFormat : std::uint8_t {
 	Rgba8,
 };
 
+class PackedTexture; // packed_texture.h
+
 // Rows top to bottom, 4 bytes per pixel, no padding.
 struct TextureData {
 	std::uint32_t width = 0;
@@ -275,6 +294,10 @@ struct TextureData {
 	TextureFormat format = TextureFormat::Rgba8;
 	bool srgb = true;
 	std::vector<std::uint8_t> pixels;
+	// An image of a game packed with compressed textures (Milestone 14, slice 6b): where each use of it lies in the pack, by
+	// TextureUse, null for a use the game does not make. There are no pixels then and no size. A model's picture has one use,
+	// and its file stands under all four.
+	std::array<std::shared_ptr<const PackedTexture>, 4> packed;
 };
 
 // Equirectangular radiance, width == 2 * height, rows top to bottom, 3 linear floats per pixel.
@@ -282,6 +305,28 @@ struct EnvironmentData {
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::vector<float> pixels;
+};
+
+// The main memory decoded assets take (Milestone 14, slice 0): their pixels, vertices, indices, levels, skins and keys.
+[[nodiscard]] std::size_t byte_size(const TextureData& texture) noexcept;
+[[nodiscard]] std::size_t byte_size(const EnvironmentData& environment) noexcept;
+// Without the images inside it, which are data of their own.
+[[nodiscard]] std::size_t byte_size(const MeshData& mesh) noexcept;
+
+// Adds up what several caches hold. Data that more than one of them holds, or that two models share, counts once.
+class HeldBytes {
+public:
+	void add(const std::shared_ptr<const TextureData>& texture);
+	void add(const std::shared_ptr<const EnvironmentData>& environment);
+	void add(const std::shared_ptr<const MeshData>& mesh); // With its images.
+
+	std::size_t textures = 0; // Models' images too.
+	std::size_t meshes = 0;
+	std::size_t environments = 0;
+	[[nodiscard]] std::size_t total() const noexcept { return textures + meshes + environments; }
+
+private:
+	std::set<const void*> seen_;
 };
 
 // A texture a material names: stable id, and the path for when the id is gone. Both empty, or both set.

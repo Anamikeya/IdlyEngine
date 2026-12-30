@@ -1,0 +1,41 @@
+# Tests of the level and its scripts. From this project's folder:
+#
+#   engine_player.exe --test
+#
+# Each plays the start scene from its first tick, 60 ticks a second. README.md, "Tests"; the engine's docs/SCRIPT_TESTS.md
+# has every check there is.
+
+test "The recorded walk reaches the goal and wins"
+input "Tests/walk_to_goal.txt"
+tick 1: expect game phase is playing
+tick 300: expect "Goal" script reached is none                    # not there yet
+tick 600: expect "Player" near "Goal" within 1.3 m within 200 ticks
+tick 600: expect game last_event is "Goal reached" within 200 ticks
+tick 600: expect game phase is won within 300 ticks
+
+test "Standing still, nothing happens"
+tick 1-300: expect "Player" near 0 0 0 within 0.05 m
+tick 1-300: expect "Player" animation state is idle
+tick 300: expect game phase is playing
+
+test "A jump goes up and lands on its feet"
+tick 30: press Jump
+tick 30: expect "Player" y above 1 within 30 ticks
+tick 30: expect "Player" animation state is jump_loop within 40 ticks
+tick 80: expect "Player" animation state is idle within 60 ticks
+tick 120: expect "Player" y near 0 within 0.02 m
+
+test "A roll carries the character and then ends"
+tick 30: press Roll
+tick 30: expect "Player" script rolling is yes
+tick 32: expect "Player" animation state is roll
+tick 130: expect "Player" script rolling is no
+tick 130: expect "Player" z below -5                              # 1.1 s at 5 m/s, the way it faces
+tick 130: expect "Player" animation state is idle within 30 ticks
+
+test "The step that is too high stops the character"
+tick 1-60: hold MoveLeft
+tick 61-240: hold MoveForward
+tick 240: expect "Player" x near -4.5 within 1.4 m                # in front of the step
+tick 240: expect "Player" y below 0.05
+tick 240: expect "Player" z above -5.1

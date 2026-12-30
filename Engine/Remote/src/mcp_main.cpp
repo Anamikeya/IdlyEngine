@@ -1,7 +1,7 @@
 // engine_mcp.exe, the MCP relay (Milestone 10, slice 2). Claude Code (or any MCP client) starts it as a child process and
 // speaks MCP's stdio transport with it: JSON-RPC 2.0, one message a line, on stdin and stdout. It answers the handshake,
-// ping and tools/list itself, from the tool table it shares with the editor, and forwards each tools/call over the named
-// pipe to the running editor that allows MCP control. Only protocol goes to stdout; anything said goes to stderr.
+// ping and tools/list itself, from the tool table it shares with the editor, and the tool `guide` (Milestone 14), which needs no
+// editor. It forwards every other tools/call over the named pipe to the running editor that allows MCP control. Only protocol goes to stdout; anything said goes to stderr.
 //
 //   engine_mcp [--project <folder>] [--discovery-dir <folder>] [--call-timeout <seconds>]
 #ifndef WIN32_LEAN_AND_MEAN
@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include <engine/remote/guide.h>
 #include <engine/remote/jsonrpc.h>
 #include <engine/remote/pipe.h>
 #include <engine/remote/tools.h>
@@ -49,6 +50,13 @@ std::string utf8(const std::wstring &text) {
     std::string out(std::size_t(size), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size, nullptr, nullptr);
     return out;
+}
+
+// Where this program is, and the player and editor beside it, which the guide's commands start.
+std::filesystem::path program_folder() {
+    std::wstring name(32768, L'\0');
+    name.resize(GetModuleFileNameW(nullptr, name.data(), DWORD(name.size())));
+    return std::filesystem::path(name).parent_path();
 }
 
 class Relay {
@@ -102,8 +110,10 @@ private:
                              {"serverInfo", Json::object({{"name", "engine_mcp"}, {"title", "GameEngine editor"}, {"version", version}})},
                              {"instructions",
                               "Tools that read and change the scene open in a running GameEngine editor (engine_editor --mcp, or "
-                              "Edit > Allow MCP Control). Every change is one undo step named \"MCP: ...\". Start with "
-                              "editor_status. docs/MCP.md lists every tool."}});
+                              "Edit > Allow MCP Control). Start with editor_status. Ask guide how to do something, or for a Lua function "
+                              "by name, before guessing; it works without an editor. Each change to the scene or to a material's values is "
+                              "one undo step named \"MCP: ...\". Files written are not: scene_save, script_write and material_create "
+                              "cannot be undone, and what changes in the scene during Play is gone after stop."}});
     }
 
     Result<void> attach() {
@@ -148,6 +158,11 @@ private:
         if (const Json *given = message.params.find("arguments"); given && !given->is_null()) arguments = *given;
         if (auto checked = check_arguments(*tool, arguments); !checked) {
             answer_error(message.id, checked.error().message);
+            return;
+        }
+        if (tool->name == "guide") {
+            const Json *about = arguments.find("about");
+            write(rpc::response(message.id, ToolResult::text(guide::answer(about ? about->as_string() : std::string(), program_folder())).to_json()));
             return;
         }
         if (auto attached = attach(); !attached) {

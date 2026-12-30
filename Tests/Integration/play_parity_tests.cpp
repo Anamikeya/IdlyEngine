@@ -3,6 +3,9 @@
 // (D7), the player's from its cooked pack, the editor's from the project. Real EditorSession and PlayerGame, cook and
 // pack, Box3D, ozz and Lua; no window.
 #include "engine/test/test.h"
+#if defined(GAMEENGINE_PROOF_PROJECT)
+#include "../Player/flow_project.h"
+#endif
 
 #include <engine/editor/EditorSession.hpp>
 #include <engine/package/cook.h>
@@ -65,7 +68,9 @@ struct EditorHost {
 
 	EditorHost(const fs::path& project, const fs::path& scene)
 	{
-		ENGINE_REQUIRE(static_cast<bool>(session.open_project(project)));
+		const auto opened = session.open_project(project);
+		if (!opened) std::fprintf(stderr, "%s\n", opened.error().message.c_str());
+		ENGINE_REQUIRE(static_cast<bool>(opened));
 		ENGINE_REQUIRE(static_cast<bool>(session.load(scene)));
 		ENGINE_REQUIRE(static_cast<bool>(session.play()));
 		ENGINE_REQUIRE(session.game() != nullptr);
@@ -624,3 +629,116 @@ ENGINE_TEST(a_player_drawing_no_interpolation_draws_poses_and_the_horde_as_the_t
 		fs::remove(pack);
 	}
 }
+
+#if defined(GAMEENGINE_PROOF_PROJECT)
+// Milestone 14, slice 2b: the same things done with the same objects, in the editor's Play and in the player from its pack.
+ENGINE_TEST(the_editors_play_and_the_player_use_things_the_same_way)
+{
+	const engine::test::FlowProject project("engine-parity-flow", GAMEENGINE_PROOF_PROJECT, GAMEENGINE_MANNEQUIN_FILE);
+	const auto pack = cook(project.folder);
+	EditorHost e(project.folder, project.folder / "Scenes/flow.scene");
+	PlayerHost p(pack);
+	auto* const editors = e.session.play_session()->interactions();
+	auto* const players = p.game_->run().interactions();
+	ENGINE_REQUIRE(editors != nullptr && players != nullptr);
+	const EntityId hero = p.game()->controlled(), ann = named(p.game_->run().scene(), "Ann");
+	int sat = 0, opened = 0, refused = 0;
+	for (int t = 1; t <= 900; ++t) {
+		Act a;
+		const auto use = [&](EntityId who, const char* key, const char* action) {
+			const auto x = editors->use(who, editors->find(key), action), y = players->use(who, players->find(key), action);
+			ENGINE_CHECK(x.refusal == y.refusal && x.text == y.text);
+			refused += !x;
+		};
+		if (t == 5) use(hero, "chair", "sit");
+		if (t == 20) use(ann, "chair", "sit");
+		if (t == 320) a.input.held[std::size_t(gameplay::Action::MoveForward)] = a.input.pressed[std::size_t(gameplay::Action::MoveForward)] = true;
+		if (t == 520) use(hero, "drawer", "open");
+		if (t == 520) use(ann, "chair", "sit");
+		if (t == 840) ENGINE_CHECK(editors->cancel(ann) == players->cancel(ann));
+		e.step(a);
+		p.step(a);
+		same(e, p, t);
+		const auto x = editors->actor(hero), y = players->actor(hero);
+		ENGINE_REQUIRE(x.posture == y.posture && x.body.action == y.body.action && x.body.step == y.body.step && x.body.ticks == y.body.ticks);
+		ENGINE_REQUIRE(editors->reservations().size() == players->reservations().size());
+		sat += x.posture == "sitting";
+		opened += editors->state(editors->find("drawer"), "drawer") == "open";
+		ENGINE_REQUIRE(editors->state(editors->find("drawer"), "drawer") == players->state(players->find("drawer"), "drawer"));
+	}
+	ENGINE_CHECK(sat > 100 && opened > 100);
+	ENGINE_CHECK_EQ(refused, 1);
+	nothing_went_wrong(e, p);
+	fs::remove(pack);
+}
+
+// Milestone 14, slice 2c: a door with whoever opens it, a drawer, and a switch whose lamps, lights and particles show or do not.
+ENGINE_TEST(doors_and_lamps_are_the_same_in_the_editors_play_and_in_the_player)
+{
+	const fs::path project = fs::temp_directory_path() / "engine-parity-parts";
+	fs::remove_all(project);
+	fs::copy(GAMEENGINE_PROOF_PROJECT, project, fs::copy_options::recursive);
+	fs::create_directories(project / "Assets/effects");
+	for (const char* name : {"footstep_dust.effect", "footstep_dust.effect.meta"}) fs::copy(sample / "Assets/Effects" / name, project / "Assets/effects" / name);
+	const fs::path file = project / "Scenes/third_person.scene";
+	SceneSnapshot scene = read_file(file);
+	const auto lit = std::ranges::find(scene.entities, "Lit", &EntityRecord::name);
+	ENGINE_REQUIRE(lit != scene.entities.end());
+	EntityRecord sparks;
+	sparks.id = scene.next_id++;
+	sparks.name = "Sparks";
+	sparks.parent = lit->id;
+	ParticleEmitterComponent emitter;
+	emitter.effect = {0xfc2e128c3180bf4cu, "effects/footstep_dust.effect"};
+	sparks.components.emitter = emitter;
+	scene.entities.push_back(sparks);
+	write_file(file, scene);
+	const auto pack = cook(project);
+	EditorHost e(project, file);
+	PlayerHost p(pack);
+	auto* const editors = e.session.play_session()->interactions();
+	auto* const players = p.game_->run().interactions();
+	ENGINE_REQUIRE(editors != nullptr && players != nullptr);
+	const EntityId hero = p.game()->controlled();
+	std::array<std::size_t, 2> lights{}, objects{}; // Out, on.
+	std::size_t dark_particles = 0, lit_particles = 0;
+	int lit_ticks = 0, open_ticks = 0;
+	for (int t = 1; t <= 1300; ++t) {
+		const auto use = [&](const char* key, const char* action) {
+			const auto x = editors->use(hero, editors->find(key), action), y = players->use(hero, players->find(key), action);
+			if (!x) std::fprintf(stderr, "tick %d: %s %s: %s\n", t, key, action, x.text.c_str());
+			ENGINE_CHECK(x && y);
+		};
+		if (t == 5) use("switch", "on");
+		if (t == 330) use("door", "open");
+		if (t == 700) use("door", "close");
+		if (t == 1000) use("switch", "off");
+		e.step({});
+		p.step({});
+		same(e, p, t);
+		const bool on = editors->state(editors->find("hall_lamp"), "light") == "on";
+		lit_ticks += on;
+		open_ticks += editors->state(editors->find("door"), "door") == "open";
+		const auto x = e.session.frame(aspect), y = p.game_->frame(aspect);
+		ENGINE_REQUIRE(x && y);
+		const auto& a = *x.value();
+		const auto& b = *y.value();
+		ENGINE_REQUIRE(a.lights.size() == b.lights.size() && a.objects.size() == b.objects.size());
+		for (std::size_t i = 0; i < a.objects.size(); ++i) ENGINE_REQUIRE(a.objects[i].entity == b.objects[i].entity);
+		for (const auto& [known, now] : {std::pair{&lights[on], a.lights.size()}, std::pair{&objects[on], a.objects.size()}}) {
+			if (!*known) *known = now;
+			ENGINE_REQUIRE(*known == now);
+		}
+		(on ? lit_particles : dark_particles) = std::max(on ? lit_particles : dark_particles, on || t < 400 ? e.particles() : 0);
+	}
+	std::printf("parts: the door open for %d ticks, the lamps lit for %d; %zu lights lit and %zu out\n", open_ticks, lit_ticks, lights[1], lights[0]);
+	ENGINE_CHECK(lit_ticks > 600 && lit_ticks < 1250 && open_ticks > 200 && open_ticks < 600);
+	ENGINE_CHECK_EQ(lights[1], lights[0] + 2);
+	ENGINE_CHECK_EQ(objects[1], objects[0]); // A lit shade in place of each dark one.
+	ENGINE_CHECK_EQ(dark_particles, std::size_t{0});
+	ENGINE_CHECK(lit_particles > 0);
+	nothing_went_wrong(e, p);
+	fs::remove_all(project);
+	fs::remove(pack);
+}
+#endif

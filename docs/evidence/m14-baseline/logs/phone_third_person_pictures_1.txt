@@ -1,0 +1,17 @@
+# phone_third_person_pictures_1: pictures, thirdperson, autopilot 1, time_pictures 300
+# before: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1248 MiB
+# after: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1133 MiB
+--------- beginning of main
+12-27 11:21:45.011 19494 19596 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, pictures timed at ticks 300
+12-27 11:21:45.339 19494 19596 I GameEngine: Opened Third Person 0.1, scene Scenes/level.scene, its run started in 322 ms
+12-27 11:21:45.563 19494 19596 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:21:45.563 19494 19596 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 11:21:45.563 19494 19596 I GameEngine: The autopilot pressed Play
+12-27 11:21:48.232 19494 19596 I GameEngine: First frame after 3266 ms, 1640x720
+12-27 11:21:48.232 19494 19596 I GameEngine: The system bars are hidden
+12-27 11:22:10.089 19494 19596 I GameEngine: picture tick 300 scene 984x432: 4.627 ms (middle half 4.598 to 4.674), thread 0.492 ms (middle half 0.325 to 0.631), 15 rounds of 19 pictures
+12-27 11:22:10.089 19494 19596 I GameEngine: picture tick 300 whole 1640x720: 8.108 ms (middle half 8.053 to 8.141), thread 0.899 ms (middle half 0.490 to 1.079), 15 rounds of 15 pictures
+12-27 11:22:10.089 19494 19596 I GameEngine: picture tick 300 outlined 1640x720: 11.268 ms (middle half 11.206 to 11.410), thread 1.591 ms (middle half 0.970 to 1.908), 15 rounds of 12 pictures
+12-27 11:22:10.089 19494 19596 I GameEngine: picture tick 300 the outline adds 3.159 ms (middle half 3.099 to 3.256)
+12-27 11:22:10.089 19494 19596 I GameEngine: picture check: twice the pictures took 2.024 times as long (2 is right; middle half 1.998 to 2.051 of 15)
+12-27 11:22:10.089 19494 19596 I GameEngine: The pictures are timed

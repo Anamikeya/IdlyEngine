@@ -1,12 +1,15 @@
 #include <engine/runtime/project_templates.h>
 
+#include <engine/core/PowerShell.hpp>
 #include <engine/runtime/project_settings.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fstream>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 namespace engine::runtime {
 
@@ -112,18 +115,109 @@ bool left_out(const fs::path &relative, bool directory)
 	return name.size() > 13 && name.substr(name.size() - 13) == ".scene.editor";
 }
 
+Result<std::string> read_text(const fs::path &file)
+{
+	std::ifstream in(file, std::ios::binary);
+	std::ostringstream read;
+	read << in.rdbuf();
+	if (!in) {
+		return fail(ErrorCode::Internal, "Cannot read " + utf8(file));
+	}
+	return read.str();
+}
+
+Result<void> write_text(const fs::path &file, const std::string &text)
+{
+	std::ofstream out(file, std::ios::binary | std::ios::trunc);
+	out << text;
+	out.close();
+	if (!out) {
+		return fail(ErrorCode::Internal, "Cannot write " + utf8(file));
+	}
+	return {};
+}
+
+std::string generic(const fs::path &path)
+{
+	const auto text = path.generic_u8string();
+	return std::string(reinterpret_cast<const char *>(text.data()), text.size());
+}
+
+using Words = std::array<std::pair<std::string_view, std::string>, 6>;
+
+// `text` with each word replaced, in one pass, so that a project named "@DOCS@" stays that.
+std::string fill_in(const std::string &text, const Words &words)
+{
+	std::string out;
+	for (std::size_t at = 0; at < text.size();) {
+		const auto word = std::ranges::find_if(words, [&](const auto &w) { return text.compare(at, w.first.size(), w.first) == 0; });
+		if (word == words.end()) {
+			out += text[at++];
+		} else {
+			out += word->second;
+			at += word->first.size();
+		}
+	}
+	return out;
+}
+
+struct StarterFile {
+	fs::path path; // In the project.
+	std::string text;
+};
+
+// What every new project gets beside its template's files (the header says what), without what the template has itself.
+// Read before anything of the project is made, so that a file missing here leaves no half-made project behind.
+Result<std::vector<StarterFile>> read_starter_files(const ProjectTemplate &t, const std::string &name, const fs::path &mcp_relay)
+{
+	std::vector<StarterFile> out;
+	if (t.starter.empty()) {
+		return out;
+	}
+	std::error_code ec;
+	const fs::path docs = (fs::absolute(t.starter, ec) / ".." / ".." / "docs").lexically_normal(), programs = mcp_relay.parent_path();
+	const Words words{{{"@NAME@", name}, {"@TEMPLATE@", t.name}, {"@ABOUT@", t.description}, {"@PLAYER@", powershell_command(generic(programs / "engine_player.exe"))},
+		{"@EDITOR@", powershell_command(generic(programs / "engine_editor.exe"))}, {"@DOCS@", generic(docs)}}};
+	std::vector<std::pair<fs::path, fs::path>> files; // From, and its path in the project.
+	for (fs::directory_iterator it(t.starter, ec), end; !ec && it != end; it.increment(ec)) {
+		if (it->is_regular_file(ec)) {
+			files.emplace_back(it->path(), it->path().extension() == ".in" ? it->path().stem() : it->path().filename());
+		}
+	}
+	if (ec) {
+		return fail(ErrorCode::Internal, "Cannot read " + utf8(t.starter) + ": " + ec.message());
+	}
+	files.emplace_back(docs / "lua" / "engine.lua", fs::path("EngineApi") / "engine.lua");
+	for (const auto &[from, relative] : files) {
+		if (fs::exists(t.project / relative, ec)) {
+			continue;
+		}
+		const auto text = read_text(from);
+		if (!text) {
+			return text.error();
+		}
+		out.push_back({relative, from.extension() == ".in" ? fill_in(text.value(), words) : text.value()});
+	}
+	return out;
+}
+
 } // namespace
 
 std::vector<ProjectTemplate> find_project_templates(const fs::path &folder, std::vector<std::string> *problems)
 {
 	std::vector<ProjectTemplate> found;
 	std::error_code ec;
+	const fs::path starter = (folder / "Starter").lexically_normal();
+	const bool has_starter = fs::is_directory(starter, ec);
 	for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
 		if (!it->is_directory(ec) || !fs::exists(it->path() / "Template.txt", ec)) {
 			continue;
 		}
 		if (auto t = read_template(it->path())) {
 			found.push_back(std::move(t.value()));
+			if (has_starter) {
+				found.back().starter = starter;
+			}
 		} else if (problems) {
 			problems->push_back(t.error().message);
 		}
@@ -198,6 +292,10 @@ Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs
 	if (utf8(into).rfind(utf8(source), 0) == 0) {
 		return fail(ErrorCode::InvalidArgument, "A project cannot be made inside its own template's folder");
 	}
+	const auto starter = read_starter_files(t, name, mcp_relay);
+	if (!starter) {
+		return starter.error();
+	}
 	fs::create_directories(target, ec);
 	if (ec) {
 		return fail(ErrorCode::Internal, "Cannot make " + utf8(target) + ": " + ec.message());
@@ -236,21 +334,27 @@ Result<fs::path> create_project_from_template(const ProjectTemplate &t, const fs
 	if (auto saved = save_project_settings(target, settings); !saved) {
 		return saved.error();
 	}
+	if (!t.starter.empty()) {
+		for (const auto &file : starter.value()) {
+			fs::create_directories((target / file.path).parent_path(), ec);
+			if (auto written = write_text(target / file.path, file.text); !written) {
+				return written.error();
+			}
+		}
+		// Where AGENTS.md's commands write: neither content nor copied into another project.
+		if (fs::create_directories(target / "Saved", ec); ec) {
+			return fail(ErrorCode::Internal, "Cannot make " + utf8(target / "Saved") + ": " + ec.message());
+		}
+	}
 	// Claude Code's .mcp.json, pointed at this engine's MCP relay.
 	if (const fs::path config = target / ".mcp.json"; !mcp_relay.empty() && fs::is_regular_file(config, ec)) {
-		std::string text;
-		{
-			std::ifstream in(config, std::ios::binary);
-			std::ostringstream read;
-			read << in.rdbuf();
-			text = read.str();
+		const auto text = read_text(config);
+		if (!text) {
+			return text.error();
 		}
-		const std::string pointed = point_mcp_config_at(text, mcp_relay);
-		if (pointed != text) {
-			std::ofstream out(config, std::ios::binary | std::ios::trunc);
-			out << pointed;
-			if (!out) {
-				return fail(ErrorCode::Internal, "Cannot write " + utf8(config));
+		if (const std::string pointed = point_mcp_config_at(text.value(), mcp_relay); pointed != text.value()) {
+			if (auto written = write_text(config, pointed); !written) {
+				return written.error();
 			}
 		}
 	}

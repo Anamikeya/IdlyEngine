@@ -1981,3 +1981,219 @@ ENGINE_TEST(the_documented_animgraph_example_parses_and_round_trips)
 	ENGINE_REQUIRE(static_cast<bool>(parsed));
 	ENGINE_CHECK(parsed.value() == parse_animgraph(example_animgraph).value());
 }
+
+// Object files (Milestone 14, slice 2a), the database's side; what the text may say is in object_file_tests.cpp.
+namespace {
+const std::string base_object = "ENGINE_OBJECT 1\nname \"Chair\"\nstate spot tucked out\npoint seat at 0 0.45 0\n";
+std::string based(const std::string& on, const std::string& more = "") { return "ENGINE_OBJECT 1\nbased_on \"" + on + "\"\n" + more; }
+} // namespace
+
+ENGINE_TEST(object_assets_are_listed_loaded_and_shared)
+{
+	const fs::path root = scratch("objects");
+	write_text(root / "Objects/chair.object", base_object);
+	write_text(root / "Objects/stool.object", based("Objects/chair.object", "name \"Stool\"\n"));
+	write_text(root / "Objects/broken.object", "ENGINE_OBJECT 1\nname \"Broken\"\nstate spot tucked\n");
+	write_text(root / "Objects/lost.object", based("Objects/none.object"));
+	AssetDatabase db = open_scanned(root);
+	ENGINE_CHECK(db.issues().empty());
+	const auto found = db.find("Objects/chair.object");
+	ENGINE_REQUIRE(found.has_value());
+	ENGINE_CHECK(found->type == AssetType::Object);
+	ENGINE_CHECK(found->id == asset_id_from_path("Objects/chair.object"));
+	const auto stool = db.find("Objects/stool.object")->id;
+	const auto loaded = db.load_object(stool);
+	ENGINE_REQUIRE(static_cast<bool>(loaded));
+	ENGINE_CHECK_EQ(loaded.value().data->name, std::string("Stool"));
+	ENGINE_CHECK_EQ(loaded.value().data->states.size(), std::size_t{1});
+	ENGINE_CHECK(db.state(stool) == AssetState::Loaded);
+	ENGINE_CHECK(db.state(found->id) == AssetState::Loaded); // Read with it.
+	ENGINE_CHECK(db.load_object(stool).value().data == loaded.value().data); // The same data, however many ask.
+	ENGINE_CHECK(!db.load_effect(stool)); // The wrong type.
+	// The errors: the file, its line, and what is wrong.
+	const auto broken = db.load_object(db.find("Objects/broken.object")->id);
+	ENGINE_REQUIRE(!broken);
+	ENGINE_CHECK(mentions(broken.error().message, "Objects/broken.object") && mentions(broken.error().message, "line 3"));
+	const auto lost = db.load_object(db.find("Objects/lost.object")->id);
+	ENGINE_REQUIRE(!lost);
+	ENGINE_CHECK(mentions(lost.error().message, "Objects/lost.object") && mentions(lost.error().message, "line 2"));
+	ENGINE_CHECK(mentions(lost.error().message, "there is no file \"Objects/none.object\" in the asset folder"));
+	ENGINE_CHECK_EQ(db.validate_all().size(), std::size_t{2});
+}
+
+ENGINE_TEST(object_files_based_on_each_other_in_a_ring_are_refused)
+{
+	const fs::path root = scratch("object_ring");
+	write_text(root / "a.object", based("b.object"));
+	write_text(root / "b.object", based("c.object"));
+	write_text(root / "c.object", based("a.object"));
+	write_text(root / "self.object", based("self.object"));
+	write_text(root / "outside.object", based("a.object"));
+	AssetDatabase db = open_scanned(root);
+	const auto refusal = db.load_object(db.find("a.object")->id);
+	ENGINE_REQUIRE(!refusal);
+	ENGINE_CHECK(mentions(refusal.error().message, "a ring: a.object is based on b.object, which is based on c.object, which is based on a.object"));
+	const auto self = db.load_object(db.find("self.object")->id);
+	ENGINE_REQUIRE(!self);
+	ENGINE_CHECK(mentions(self.error().message, "a ring: self.object is based on self.object"));
+	ENGINE_CHECK(!db.load_object(db.find("outside.object")->id));
+	// Broken where it closes, all of them can be read.
+	ENGINE_REQUIRE(static_cast<bool>(db.save_object_text(db.find("c.object")->id, base_object)));
+	const auto mended = db.load_object(db.find("outside.object")->id);
+	ENGINE_REQUIRE(static_cast<bool>(mended));
+	ENGINE_CHECK_EQ(mended.value().data->name, std::string("Chair"));
+	// Saving the text that would close it again is refused, and the file is kept.
+	ENGINE_CHECK(!db.save_object_text(db.find("c.object")->id, based("a.object")));
+	ENGINE_CHECK_EQ(read_text(root / "c.object"), base_object);
+}
+
+ENGINE_TEST(what_is_based_on_an_object_file_follows_its_changes)
+{
+	const fs::path root = scratch("object_changes");
+	write_text(root / "a.object", base_object);
+	write_text(root / "b.object", based("a.object"));
+	write_text(root / "c.object", based("b.object"));
+	AssetDatabase db = open_scanned(root);
+	const auto a = db.find("a.object")->id, c = db.find("c.object")->id;
+	ENGINE_REQUIRE(static_cast<bool>(db.load_object(c)));
+	auto revision = db.revision(c);
+	const auto now = [&] {
+		const auto loaded = db.load_object(c);
+		ENGINE_REQUIRE(static_cast<bool>(loaded));
+		ENGINE_CHECK(loaded.value().revision > revision);
+		revision = loaded.value().revision;
+		return loaded.value().data->name;
+	};
+	const auto named = [](std::string text, const std::string& name) { return text.replace(text.find("Chair"), 5, name); };
+	// Saved here.
+	ENGINE_REQUIRE(static_cast<bool>(db.save_object_text(a, named(base_object, "Bench"))));
+	ENGINE_CHECK_EQ(now(), std::string("Bench"));
+	// Changed on disk, and reloaded.
+	write_text(root / "a.object", named(base_object, "Sofa"));
+	ENGINE_REQUIRE(static_cast<bool>(db.reload(a)));
+	ENGINE_CHECK_EQ(now(), std::string("Sofa"));
+	// Gone, and come back.
+	fs::remove(root / "a.object");
+	ENGINE_REQUIRE(static_cast<bool>(db.scan()));
+	ENGINE_CHECK(!db.load_object(c));
+	write_text(root / "a.object", base_object);
+	ENGINE_REQUIRE(static_cast<bool>(db.scan()));
+	ENGINE_CHECK_EQ(now(), std::string("Chair"));
+	// The file between them moves, and is not read again before the first one changes: by a save, by a reload.
+	const auto b = db.find("b.object")->id;
+	ENGINE_REQUIRE(static_cast<bool>(db.move(b, "moved/b.object", true)));
+	ENGINE_REQUIRE(static_cast<bool>(db.save_object_text(a, named(base_object, "Bench"))));
+	ENGINE_CHECK_EQ(now(), std::string("Bench"));
+	ENGINE_REQUIRE(static_cast<bool>(db.move(b, "again/b.object", true)));
+	write_text(root / "a.object", named(base_object, "Sofa"));
+	ENGINE_REQUIRE(static_cast<bool>(db.reload(a)));
+	ENGINE_CHECK_EQ(now(), std::string("Sofa"));
+}
+
+// One file cannot be written: those written before it are not kept as they were.
+ENGINE_TEST(object_files_written_before_one_that_fails_are_read_again)
+{
+	const fs::path root = scratch("object_fix_fails");
+	write_text(root / "chair.object", base_object);
+	write_text(root / "bench.object", std::string(base_object).replace(base_object.find("Chair"), 5, "Bench"));
+	write_text(root / "x.object", based("chair.object"));
+	write_text(root / "y.object", based("chair.object"));
+	AssetDatabase db = open_scanned(root);
+	auto first = *db.find("x.object"), second = *db.find("y.object"); // They are written in the order of their ids.
+	if (second.id < first.id) {
+		std::swap(first, second);
+	}
+	ENGINE_CHECK_EQ(db.load_object(first.id).value().data->name, std::string("Chair"));
+	ENGINE_CHECK_EQ(db.load_object(second.id).value().data->name, std::string("Chair"));
+	fs::create_directory(root / (second.path + ".tmp")); // Where the new text would go first.
+	const auto to_bench = [](const std::string& path) { return path == "chair.object" ? std::string("bench.object") : path; };
+	ENGINE_CHECK(!db.fix_object_paths(to_bench));
+	ENGINE_CHECK_EQ(db.load_object(first.id).value().data->name, std::string("Bench"));
+	ENGINE_CHECK_EQ(db.load_object(second.id).value().data->name, std::string("Chair"));
+}
+
+ENGINE_TEST(object_text_is_created_and_saved_as_typed_after_it_is_checked)
+{
+	const fs::path root = scratch("object_text");
+	AssetDatabase db = open_scanned(root);
+	const std::string typed = "ENGINE_OBJECT 1\n# This comment stays.\nname \"Chair\"   # and this one\n";
+	ENGINE_CHECK(!db.create_object_text("Objects/Chair.lua", typed));
+	const auto broken = db.create_object_text("Objects/Broken.object", "ENGINE_OBJECT 1\nname \"A\"\nstate x y\n");
+	ENGINE_REQUIRE(!broken);
+	ENGINE_CHECK(mentions(broken.error().message, "line 3"));
+	ENGINE_CHECK(!fs::exists(root / "Objects/Broken.object"));
+	const auto id = db.create_object_text("Objects/Chair.object", typed);
+	ENGINE_REQUIRE(static_cast<bool>(id));
+	ENGINE_CHECK_EQ(read_text(root / "Objects/Chair.object"), typed);
+	const auto derived = db.create_object_text("Objects/Stool.object", based("Objects/Chair.object", "name \"Stool\"\n"));
+	ENGINE_REQUIRE(static_cast<bool>(derived));
+	ENGINE_CHECK_EQ(db.load_object(derived.value()).value().data->name, std::string("Stool"));
+	const std::string longer = typed + "tag seat\n";
+	ENGINE_REQUIRE(static_cast<bool>(db.save_object_text(id.value(), longer)));
+	ENGINE_CHECK_EQ(read_text(root / "Objects/Chair.object"), longer);
+	ENGINE_CHECK_EQ(db.load_object(derived.value()).value().data->tags.size(), std::size_t{1});
+	const auto refused = db.save_object_text(id.value(), longer + "tag seat\n");
+	ENGINE_REQUIRE(!refused);
+	ENGINE_CHECK(mentions(refused.error().message, "line 5"));
+	ENGINE_CHECK_EQ(read_text(root / "Objects/Chair.object"), longer);
+	ENGINE_CHECK(!db.save_object_text(AssetId{123}, longer));
+
+	// Imported from outside: read where it lands, with what the database has; one that does not read leaves nothing.
+	const fs::path outside = scratch("object_import_source");
+	write_text(outside / "Bench.object", based("Objects/Chair.object"));
+	const auto imported = db.import_file(outside / "Bench.object");
+	ENGINE_REQUIRE(static_cast<bool>(imported));
+	ENGINE_CHECK_EQ(db.load_object(imported.value()).value().data->name, std::string("Chair"));
+	write_text(outside / "Bad.object", "ENGINE_OBJECT 1\nname \"A\"\nstate x y\n");
+	const auto bad = db.import_file(outside / "Bad.object");
+	ENGINE_REQUIRE(!bad);
+	ENGINE_CHECK(mentions(bad.error().message, "line 3"));
+	ENGINE_CHECK(!db.find("Bad.object").has_value() && !fs::exists(root / "Bad.object"));
+}
+
+ENGINE_TEST(object_files_follow_a_moved_file_and_are_written_to_name_it)
+{
+	const fs::path root = scratch("object_moves");
+	write_text(root / "chair.object", base_object);
+	write_text(root / "stool.object", based("chair.object", "# the \"chair.object\"\nname \"Stool\"\n"));
+	write_text(root / "other.object", base_object);
+	AssetDatabase db = open_scanned(root);
+	ENGINE_REQUIRE(static_cast<bool>(db.move(db.find("chair.object")->id, "seats/chair.object", true)));
+	ENGINE_CHECK(!db.find("chair.object").has_value());
+	const auto moved = db.find_moved("chair.object");
+	ENGINE_REQUIRE(moved.has_value());
+	ENGINE_CHECK_EQ(moved->path, std::string("seats/chair.object"));
+	ENGINE_CHECK(!db.find_moved("nothing.object").has_value());
+	const auto stool = db.find("stool.object")->id;
+	const auto through = db.load_object(stool);
+	ENGINE_REQUIRE(static_cast<bool>(through));
+	ENGINE_CHECK_EQ(through.value().data->states.size(), std::size_t{1});
+	const auto written = db.fix_object_paths([](const std::string& path) { return path == "chair.object" ? "seats/chair.object" : path; });
+	ENGINE_REQUIRE(static_cast<bool>(written));
+	ENGINE_CHECK_EQ(written.value(), std::size_t{1});
+	ENGINE_CHECK_EQ(read_text(root / "stool.object"), based("seats/chair.object", "# the \"chair.object\"\nname \"Stool\"\n"));
+	ENGINE_CHECK(static_cast<bool>(db.load_object(stool)));
+}
+
+ENGINE_TEST(the_documented_object_example_parses)
+{
+	std::ifstream doc(std::string(GAMEENGINE_TEST_ASSETS_DIR) + "/../../docs/architecture/006-scene-format.md");
+	ENGINE_REQUIRE(static_cast<bool>(doc));
+	std::string line, example;
+	bool inside = false;
+	while (std::getline(doc, line)) {
+		inside |= line == "ENGINE_OBJECT 1";
+		if (inside && line == "```") {
+			break;
+		}
+		if (inside) {
+			example += line + "\n";
+		}
+	}
+	const auto parsed = parse_object(example);
+	if (!parsed) {
+		std::fprintf(stderr, "%s\n", parsed.error().message.c_str());
+	}
+	ENGINE_REQUIRE(static_cast<bool>(parsed));
+	ENGINE_CHECK_EQ(parsed.value().name, std::string("Drawer"));
+}

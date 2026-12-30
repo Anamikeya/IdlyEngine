@@ -221,6 +221,8 @@ InputBindings InputBindings::shooter_defaults()
 		{"Reload", {key(code::r), pad(2)}},
 		{"Interact", {key(code::e), pad(3)}},
 		{"Shoulder", {key(code::q), pad(5)}},
+		{"InteractNext", {key(258), pad(4)}}, // Tab, left bumper: another line of what can be done (Milestone 14).
+		{"PutDown", {key(71)}},          // What the hand holds; the pad's X is Reload here.
 	};
 	b.axes = {
 		{"move_x", {key(code::a, -1), key(code::d), stick(0)}},
@@ -416,12 +418,31 @@ void InputFrame::merge_later(const InputFrame& later)
 	look_x = later.look_x;
 	look_y = later.look_y;
 	gamepad = later.gamepad;
+	if (later.line) line = later.line;
+	if (later.tap) tap = later.tap;
+}
+
+void InputFrame::take_out(std::string_view name) noexcept
+{
+	if (const auto fixed = action_named(name)) held[static_cast<std::size_t>(*fixed)] = pressed[static_cast<std::size_t>(*fixed)] = false;
+	const auto index = names ? names->action_index(name) : std::nullopt;
+	if (index && *index < named_held.size()) named_held[*index] = 0;
+	if (index && *index < named_pressed.size()) named_pressed[*index] = 0;
 }
 
 void InputFrame::use_motion()
 {
 	for (std::size_t i = 0; i < axis_motion.size() && i < axes.size(); ++i) axes[i] -= axis_motion[i];
 	axis_motion.clear();
+}
+
+void InputFrame::use_once()
+{
+	pressed = {};
+	std::fill(named_pressed.begin(), named_pressed.end(), std::uint8_t{0});
+	line.reset();
+	tap.reset();
+	use_motion();
 }
 
 void InputFrame::fill_fixed()
@@ -444,6 +465,27 @@ InputMap::InputMap() : bindings_(std::make_shared<const InputBindings>()) {}
 InputMap::InputMap(InputBindings bindings) : bindings_(std::make_shared<const InputBindings>(std::move(bindings)))
 {
 	rebuild();
+}
+
+std::vector<std::string> interaction_input_problems(const InputBindings& b)
+{
+	std::vector<std::string> out;
+	const auto share = [](const InputBinding& a, const InputBinding& c) { return a.source == c.source && a.code == c.code && (a.source != InputSource::PadAxis || a.sign == c.sign); };
+	const auto told = [&](const std::string& one, const std::string& other, const std::vector<InputBinding>& of_one, const std::vector<InputBinding>& of_other) {
+		for (const auto& binding : of_one) {
+			if (std::ranges::any_of(of_other, [&](const InputBinding& c) { return share(binding, c); }))
+				out.push_back("Input: \"" + one + "\" and \"" + other + "\" are both on " + write_input_binding(binding) + ", so one press does both");
+		}
+	};
+	const auto of_the_list = [](const std::string& name) { return name == "Interact" || name == "InteractNext" || name == "PutDown"; };
+	for (std::size_t i = 0; i < b.actions.size(); ++i) {
+		for (std::size_t j = i + 1; j < b.actions.size(); ++j) told(b.actions[i].name, b.actions[j].name, b.actions[i].bindings, b.actions[j].bindings);
+		if (of_the_list(b.actions[i].name))
+			for (const auto& axis : b.axes) told(b.actions[i].name, axis.name, b.actions[i].bindings, axis.bindings);
+	}
+	if (!b.action_index("Interact")) out.push_back("Input: the game has things to use and no action for it: add input_action \"Interact\" key:E pad:Y to Game.project");
+	if (!b.action_index("InteractNext")) out.push_back("Input: where a thing has several uses only the first can be chosen: add input_action \"InteractNext\" key:Tab pad:LeftBumper to Game.project");
+	return out;
 }
 
 InputMap InputMap::shooter_defaults()
@@ -618,7 +660,9 @@ void InputMap::set_screen_touch(const ScreenTouch& screen)
 			screen_motion_[*i] += value;
 			touched = true;
 		}
-	if (touched) touch(Device::Screen);
+	if (screen.line) screen_line_ = screen.line;
+	if (screen.tap) screen_tap_ = screen.tap;
+	if (touched || screen.line || screen.tap) touch(Device::Screen);
 	for (std::size_t i = 0; i < screen_axes_.size(); ++i)
 		if (device_ == Device::Screen || screen_axes_[i] == 0) screen_anchor_[i] = screen_axes_[i];
 }
@@ -631,6 +675,8 @@ void InputMap::release_all()
 	std::fill(screen_axes_.begin(), screen_axes_.end(), 0.0f);
 	std::fill(screen_anchor_.begin(), screen_anchor_.end(), 0.0f);
 	std::fill(screen_motion_.begin(), screen_motion_.end(), 0.0);
+	screen_line_.reset();
+	screen_tap_.reset();
 	mouse_dx_ = mouse_dy_ = 0;
 	mouse_travel_ = 0;
 	std::fill(pressed_.begin(), pressed_.end(), std::uint8_t{0});
@@ -641,6 +687,8 @@ InputFrame InputMap::take(double seconds)
 	InputFrame frame;
 	frame.names = bindings_;
 	frame.gamepad = device_ == Device::Gamepad;
+	frame.line = std::exchange(screen_line_, std::nullopt);
+	frame.tap = std::exchange(screen_tap_, std::nullopt);
 	const auto& actions = bindings_->actions;
 	frame.named_held.assign(actions.size(), 0);
 	frame.named_pressed = pressed_;

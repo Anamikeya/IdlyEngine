@@ -1,0 +1,17 @@
+ENGINE_OBJECT 1
+name "Chair"
+point front at 0 0 0.62 yaw 0      # where one stands before it and after it
+point left at 0.62 0 0.235 yaw 0
+point right at -0.62 0 0.235 yaw 0
+point seat at 0 0 0.198 yaw 0       # where the feet are of who sits on it
+point eye at 0 1.3 0.115           # the eyes of a first person who sits
+
+action sit "Sit down"
+  kind stay
+  stand front left right         # the first that is free and can be walked to
+  hold seat
+  posture sitting
+  enter "Sitting_Enter"
+  loop "Sitting_Idle_Loop"
+  leave "Sitting_Exit"
+  exit front left right

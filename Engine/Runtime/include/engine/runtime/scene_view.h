@@ -29,12 +29,24 @@ public:
     SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
               const std::map<EntityId, renderer::Pose> *host_poses = nullptr, std::function<renderer::Pose(EntityId)> ragdoll_pose = {});
 
+    // A thing in somebody's hand (Milestone 14): the scene has it beside them, it is drawn in the hand, or before the eyes of a
+    // first person. All matrices are without the thing's scale.
+    struct Held {
+        EntityId base = 0;      // Whose model or whose eye.
+        std::string joint;      // Of its model; empty: the entity itself.
+        std::array<double, 16> in = animation::identity; // Where the thing is there.
+        // Less than 1: on its way between a place in the world and there, over a point between.
+        double share = 1;
+        std::array<double, 16> from = animation::identity;
+        double over = 0;        // m above `from` that its way goes up first.
+    };
     // A frame's view of a run between two ticks (Milestone 11, render interpolation; PlaySession::frame_view): the
     // animators' poses and the entities' places as drawn, in place of the tick's. Empty functions, or an empty answer
     // for an entity, keep the tick's.
     struct Drawing {
         std::function<renderer::Pose(EntityId)> animator_pose;
         std::function<std::optional<WorldTransform>(EntityId)> world;
+        std::function<std::optional<Held>(EntityId)> held; // Empty while nothing is.
     };
     SceneView(const Scene &scene, const GameContent &content, const animation::AnimationSystem &animation,
               const std::map<EntityId, renderer::Pose> *host_poses, std::function<renderer::Pose(EntityId)> ragdoll_pose, Drawing drawing);
@@ -78,9 +90,17 @@ public:
     std::vector<effects::EmitterInput> emitter_inputs(const std::vector<EntityRecord> &entities, const std::function<bool(EntityId)> &shown,
                                                       const std::function<void(const std::string &)> &problem) const;
 
+    // Whether anything may be held, so that things without an attachment are drawn elsewhere too.
+    bool holding() const { return bool(drawing_.held); }
+
 private:
-    // The parents whose joints things hang from, nearest first, as one matrix.
-    std::array<double, 16> correction_of(const std::vector<std::pair<EntityId, std::string>> &attachments) const;
+    // The parents whose joints things hang from, nearest first, as one matrix. One without a joint's name is of a thing held.
+    struct Link {
+        EntityId parent = 0;
+        std::string bone;
+        std::optional<Held> held; // Of `parent`, which is the thing itself then.
+    };
+    std::array<double, 16> correction_of(const std::vector<Link> &links) const;
     const Scene &scene_;
     const GameContent &content_;
     const animation::AnimationSystem &animation_;

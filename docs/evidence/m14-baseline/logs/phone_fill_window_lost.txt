@@ -1,0 +1,33 @@
+# phone_fill_window_lost: fill, district, autopilot 1, scene textures_0.scene, fill_memory 1220
+# before: battery 33.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 353 MiB
+#   1.3 s: Native Heap 9, GL mtrack 0, Graphics 0, TOTAL PSS 55, TOTAL RSS 137, TOTAL SWAP PSS 0; MemAvailable 1379 MiB
+#   4.9 s: Native Heap 47, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 130, TOTAL RSS 240, TOTAL SWAP PSS 0; MemAvailable 1305 MiB
+#   8.7 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 124, TOTAL RSS 233, TOTAL SWAP PSS 0; MemAvailable 1300 MiB
+#  12.9 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 223, TOTAL RSS 333, TOTAL SWAP PSS 0; MemAvailable 1210 MiB
+#  17.3 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 424, TOTAL RSS 534, TOTAL SWAP PSS 0; MemAvailable 894 MiB
+#  21.6 s: Native Heap 40, EGL mtrack 19, GL mtrack 3, Graphics 27, TOTAL PSS 723, TOTAL RSS 833, TOTAL SWAP PSS 0; MemAvailable 896 MiB
+# stopped: com.gameengine.physicsshooter is in front
+# after: battery 33.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 1344] MHz; MemAvailable 922 MiB
+--------- beginning of main
+12-27 12:31:17.769 20199 20266 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene textures_0.scene, fills memory up to 1220 MiB
+12-27 12:31:17.957 20199 20266 I GameEngine: Opened Full Room 1.0, scene textures_0.scene, its run started in 58 ms
+12-27 12:31:18.098 20199 20266 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:31:18.098 20199 20266 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 12:31:20.288 20199 20266 I GameEngine: First frame after 2562 ms, 1640x720
+12-27 12:31:20.288 20199 20266 I GameEngine: The system bars are hidden
+12-27 12:31:20.289 20199 20266 I GameEngine: The autopilot pressed Play
+12-27 12:31:28.099 20199 20266 I GameEngine: memory test: taken 100 MiB; the app holds 220 MiB, 19 of them on the GPU; the phone has 1202 MiB available
+12-27 12:31:30.094 20199 20266 I GameEngine: memory test: taken 200 MiB; the app holds 320 MiB, 19 of them on the GPU; the phone has 1111 MiB available
+12-27 12:31:30.289 20199 20266 I GameEngine: 57.8 fps; ms a frame: update 0.5, ui 1.8, build 1.7, render 2.8, slowest frame 154; 594 ticks in 10.0 s; 0 agents; last frame: 14 renderables, 0 instances drawn, GPU 10.2 ms
+12-27 12:31:30.290 20199 20266 I GameEngine: memory: GPU 19.7 MiB: textures 0.0, meshes 0.0, targets 7.0, other 12.7; decoded assets 0.0 MiB
+12-27 12:31:32.110 20199 20266 I GameEngine: memory test: taken 300 MiB; the app holds 420 MiB, 19 of them on the GPU; the phone has 998 MiB available
+12-27 12:31:34.099 20199 20266 I GameEngine: memory test: taken 400 MiB; the app holds 520 MiB, 19 of them on the GPU; the phone has 895 MiB available
+12-27 12:31:36.118 20199 20266 I GameEngine: memory test: taken 500 MiB; the app holds 620 MiB, 19 of them on the GPU; the phone has 797 MiB available
+12-27 12:31:38.167 20199 20266 I GameEngine: memory test: taken 600 MiB; the app holds 720 MiB, 19 of them on the GPU; the phone has 718 MiB available
+12-27 12:31:38.749 20199 20266 I GameEngine: memory test: over, the app lost the front; taken 600 MiB; the app holds 720 MiB, 19 of them on the GPU; the phone has 692 MiB available
+12-27 12:31:38.750 20199 20266 I GameEngine: memory test: given back; taken 0 MiB; the app holds 117 MiB, 19 of them on the GPU; the phone has 1284 MiB available
+12-27 12:31:38.991 20593 20654 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m
+12-27 12:31:39.433 20593 20654 I GameEngine: Opened Physics Shooter 1.0, scene physics_shooter.scene, its run started in 420 ms
+12-27 12:31:39.654 20593 20654 I GameEngine: Renderer started on a 1640x720 window
+12-27 12:31:42.666 20593 20654 I GameEngine: First frame after 3751 ms, 1640x720
+12-27 12:31:42.666 20593 20654 I GameEngine: The system bars are hidden

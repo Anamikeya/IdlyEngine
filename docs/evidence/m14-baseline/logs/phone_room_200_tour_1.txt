@@ -1,0 +1,28 @@
+# phone_room_200_tour_1: tour, district, autopilot 1, scene room_200.scene
+# before: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 1228 MiB
+# in front at the end: com.gameengine.district
+# the first line after Play left out: 6 lines: mean 59.9 fps, lowest 59.8, slowest frame 32 ms, ticks 600 to 601, GPU 16 to 20 ms, agents 0 to 0
+# after: battery 34.0 C, 100 %, plugged in, thermal status 0, cpu0 and cpu6 at [1804, 2054] MHz; MemAvailable 943 MiB
+--------- beginning of main
+12-27 11:33:36.966 26201 26256 I GameEngine: Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, autopilot, scene room_200.scene
+12-27 11:33:37.014 26201 26256 I GameEngine: Opened Full Room 1.0, scene room_200.scene, its run started in 17 ms
+12-27 11:33:37.197 26201 26256 I GameEngine: Renderer started on a 1640x720 window
+12-27 11:33:37.197 26201 26256 I GameEngine: Compressed textures: ASTC yes, ETC2 yes, BC1 and BC3 yes, BC5 yes, BC7 yes
+12-27 11:33:37.198 26201 26256 I GameEngine: The autopilot pressed Play
+12-27 11:33:39.709 26201 26256 I GameEngine: First frame after 2785 ms, 1640x720
+12-27 11:33:39.709 26201 26256 I GameEngine: The system bars are hidden
+12-27 11:33:47.199 26201 26256 I GameEngine: 43.8 fps; ms a frame: update 0.3, ui 0.7, build 6.2, render 10.4, slowest frame 178; 455 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 16.4 ms
+12-27 11:33:47.200 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:33:47.200 26201 26256 I GameEngine: memory, largest: 0.3 MiB Room/object_175_colour.png, 0.3 MiB Room/object_120_normal.png, 0.3 MiB Room/object_100_normal.png, 0.3 MiB Room/object_140_colour.png, 0.3 MiB Room/object_160_normal.png, 0.3 MiB Room/object_150_colour.png, 0.3 MiB Room/object_130_colour.png, 0.3 MiB Room/object_170_normal.png, 0.3 MiB Room/object_140_normal.png, 0.3 MiB Room/object_100_colour.png
+12-27 11:33:57.203 26201 26256 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.4, slowest frame 31; 600 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 16.9 ms
+12-27 11:33:57.204 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:34:07.205 26201 26256 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.4, slowest frame 31; 600 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 15.8 ms
+12-27 11:34:07.206 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:34:17.208 26201 26256 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.4, slowest frame 28; 600 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 20.5 ms
+12-27 11:34:17.209 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:34:27.211 26201 26256 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.5, slowest frame 32; 600 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 15.5 ms
+12-27 11:34:27.212 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:34:37.215 26201 26256 I GameEngine: 59.8 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.4, slowest frame 32; 601 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 18.0 ms
+12-27 11:34:37.216 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB
+12-27 11:34:47.216 26201 26256 I GameEngine: 59.9 fps; ms a frame: update 0.3, ui 0.6, build 5.4, render 5.5, slowest frame 32; 600 ticks in 10.0 s; 0 agents; last frame: 210 renderables, 0 instances drawn, GPU 15.7 ms
+12-27 11:34:47.217 26201 26256 I GameEngine: memory: GPU 86.2 MiB: textures 60.0, meshes 6.4, targets 7.0, other 12.7; decoded assets 51.1 MiB

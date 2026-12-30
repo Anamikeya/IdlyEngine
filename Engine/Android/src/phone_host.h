@@ -21,7 +21,8 @@ std::string system_bars_problem();
 
 // How the scene is drawn (engine/runtime/phone_graphics.h): the engine's defaults, then the game's phone_graphics line
 // (Milestone 13), then the intent's extras: -e scale 0.6 -e msaa 1 -e fxaa 0 -e shadows 0..3 -e autopilot 1, and since
-// Milestone 12, for the engine's own game host only, -e scene district_2000.scene -e skinned 0..4096.
+// Milestone 12, for the engine's own game host only, -e scene district_2000.scene -e skinned 0..4096, and since Milestone 14 -e time_pictures 300,1500,2700
+// -e resume 1 -e fill_memory 1200 (docs/PLAYER.md).
 runtime::PhoneGraphics phone_graphics(android_app *activity, const runtime::ProjectPhoneGraphics &project);
 
 } // namespace engine::android_host

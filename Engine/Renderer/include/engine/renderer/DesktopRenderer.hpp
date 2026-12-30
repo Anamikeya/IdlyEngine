@@ -1,6 +1,8 @@
 #pragma once
 #include <engine/renderer/RenderSnapshot.hpp>
+#include <engine/assets/asset_types.h>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -46,6 +48,41 @@ struct RendererStats {
     // Times the latest frame handed its commands to Filament early, its bone and object data being more than the
     // command stream takes in one batch (Milestone 12 limits, issue 1). 0 normally; each one can wait for the GPU.
     std::size_t stream_flushes = 0;
+    // Bytes of what this renderer keeps on the GPU (Milestone 14, slice 0), counted by the formats and sizes it asked for:
+    // `texture_bytes` the assets' images with their mips, `mesh_bytes` their vertices and indices, `target_bytes` what is drawn
+    // into (the viewport, the outline's mask, the preview), `other_bytes` the rest (the sky and its light, where instances,
+    // crowds and particles stand, thumbnails, the UI's font, built-in shapes). What Filament keeps for itself (the picture
+    // before tone mapping, shadow maps, its own buffers) and the window's images cannot be counted here: the system's own
+    // numbers (Task Manager, dumpsys meminfo) are higher by those.
+    std::size_t texture_bytes = 0, mesh_bytes = 0, target_bytes = 0, other_bytes = 0;
+    std::size_t gpu_bytes() const { return texture_bytes + mesh_bytes + target_bytes + other_bytes; }
+};
+// The families of compressed textures the graphics driver takes, as colours and as data alike.
+struct TextureFormats {
+    bool astc = false; // Phones: ASTC, 4x4 to 12x12 texels a block of 16 bytes.
+    bool etc2 = false; // Phones: ETC2 and EAC.
+    bool bc1_bc3 = false, bc5 = false, bc7 = false; // Desktops: S3TC, RGTC and BPTC.
+    bool operator==(const TextureFormats &) const = default;
+};
+// "ASTC yes, ETC2 yes, BC1 and BC3 no, BC5 no, BC7 no".
+inline std::string describe(const TextureFormats &f) {
+    const auto says = [](const char *name, bool taken) { return std::string(name) + (taken ? " yes" : " no"); };
+    return says("ASTC", f.astc) + ", " + says("ETC2", f.etc2) + ", " + says("BC1 and BC3", f.bc1_bc3) + ", " + says("BC5", f.bc5) + ", " + says("BC7", f.bc7);
+}
+// An asset's share of the GPU's memory: a texture's, or a model's with the images inside it.
+struct AssetBytes {
+    assets::AssetId id;
+    assets::AssetType type = assets::AssetType::Unknown;
+    std::size_t bytes = 0;
+};
+// What is timed of a picture (Milestone 14, slice 0; picture_timing.h in Engine/Player times with it).
+enum class PicturePart : std::uint8_t {
+    Scene, // The scene alone: shadows and surfaces, no last steps (tone mapping, bloom, edge smoothing, stretching).
+    Whole, // All a frame draws: the outline when something is outlined, the scene, its last steps, stretched, the UI over it.
+};
+struct PictureBatch {
+    double seconds = 0;        // From an idle GPU to an idle GPU.
+    double thread_seconds = 0; // Processor time of the thread that asked for the pictures.
 };
 // Desktop host boundary only; never include this in ECS components or scene files.
 // UI uses an opaque texture token, not a Filament resource handle.
@@ -70,11 +107,28 @@ public:
     void set_level_bias(double bias);
     // How far the selection outline reaches beyond a silhouette, in framebuffer pixels: 1 to 8, 2 at first.
     void set_outline_width(float pixels);
+    // The colour around RenderObject::outline Primary, red, green and blue as a screen has them, 0 to 1 (Milestone 14).
+    void set_outline_color(float r, float g, float b);
     // Uploads the frame's assets from the registry on first use, and frees those no object uses any more.
     // An object whose handle has gone stale (a frame older than a reload) is skipped for that frame.
     bool render(const FrameSnapshot &, const ResourceRegistry &, ImDrawData *, unsigned width, unsigned height);
+    // Puts what a frame needs on the GPU before it is drawn, a part at a time (Milestone 14, slice 6c): the sky's light, its
+    // meshes and images, and the shaders its surfaces use, which are compiled while the caller goes on drawing. Takes about
+    // `budget`, waiting for the driver, or as long as one thing takes. Says how far it is, 0 to 1; call it again with the same
+    // frame until it says 1, with no render() between: that would free what the frame it draws does not use.
+    double prepare(const FrameSnapshot &, const ResourceRegistry &, std::chrono::nanoseconds budget);
+    // Draws the UI alone, for a loading screen: the scene stays as it is, and the viewport's image as render() left it.
+    bool render_ui(ImDrawData *, unsigned width, unsigned height);
     // Assets the GPU could not take since the last call (an image above the size limit), for the host to report.
     std::vector<std::string> take_issues();
+    // Draws the frame `count` times in a row, offscreen, and says how long that took: the way AI_Filament, the research
+    // lab, times pictures, so that the numbers compare. Nothing is shown and no display is waited for. The assets are
+    // uploaded and the GPU is idle before the clock starts, and it stops when the GPU is done; at most 4 pictures are under way
+    // at once, as in a game. The scene is drawn at resize_viewport()'s size, a whole picture at width x height.
+    PictureBatch time_pictures(const FrameSnapshot &, const ResourceRegistry &, ImDrawData *, unsigned width, unsigned height, PicturePart, unsigned count);
+    // Frees what time_pictures() drew into, which stats() counts until then. For when the last picture is timed.
+    void end_timing();
+    TextureFormats texture_formats() const;
     // Synchronous diagnostic readback of the whole window (RGBA8, rows top to bottom); acceptance runs only.
     std::vector<std::uint8_t> readback(unsigned width, unsigned height);
     void capture(const std::filesystem::path &ppm, unsigned width, unsigned height);
@@ -82,11 +136,19 @@ public:
     // size), read from its own offscreen target: so it works for a window that is never shown, whose own pixels are
     // undefined. Empty when Filament skipped the frame (the GPU is behind); call again.
     std::vector<std::uint8_t> readback_viewport();
+    // The same with what the last render() drew over it (its ImDrawData), at that size: the UI into a target of its own, as a
+    // hidden window's pixels are undefined (Milestone 14). Empty when Filament skipped the frame; call again.
+    std::vector<std::uint8_t> readback_with_ui(unsigned width, unsigned height);
+    // The UI alone, as the last render_ui() was given it, over whatever the viewport's image has. Empty: call again.
+    std::vector<std::uint8_t> readback_ui(unsigned width, unsigned height);
     // The size readback_viewport() reads, in pixels: what resize_viewport() asked for last.
     std::pair<unsigned, unsigned> viewport_extent() const;
     // Draws one material on a sphere for the next render(); the token shows it in the UI. Zero handle: no preview.
     void set_material_preview(MaterialHandle);
     std::uint64_t preview_texture() const;
+    // An asset's picture for the UI, at once, and kept until another is asked for or none (a zero handle). Texture 0: there is none.
+    struct UiPicture { std::uint64_t texture = 0; unsigned width = 0, height = 0; };
+    UiPicture ui_picture(TextureHandle, const ResourceRegistry &);
     // ---- Thumbnails: small images kept on the GPU, by a key the host chooses ----
     // Draws a mesh with a material (builtin_lit: its own) during a later render(), one a frame. Replaces any older one.
     void request_thumbnail(std::uint64_t key, MeshHandle, MaterialHandle);
@@ -97,6 +159,8 @@ public:
     Thumbnail thumbnail(std::uint64_t key) const;
     void forget_thumbnail(std::uint64_t key);
     RendererStats stats() const;
+    // The assets that take the most of the GPU's memory, largest first, at most `count`.
+    std::vector<AssetBytes> largest_assets(const ResourceRegistry &, std::size_t count) const;
     std::size_t object_count() const;
     // Scene lights currently mirrored; the built-in editor lights are used only while this is zero.
     std::size_t light_count() const;

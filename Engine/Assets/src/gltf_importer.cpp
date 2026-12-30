@@ -2,6 +2,7 @@
 // compiled into this one file from the read-only dependency tree. Filament's AssetLoader is deliberately not
 // used: it builds its own entity tree outside the scene, while this keeps assets as plain CPU data (C-5).
 
+#include "engine/assets/block_texture.h"
 #include "engine/assets/importers.h"
 #include "engine/assets/skeleton.h"
 
@@ -15,6 +16,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef ENGINE_ASSETS_HAVE_GLTF
@@ -35,9 +37,14 @@ namespace engine::assets {
 
 bool gltf_import_available() noexcept { return false; }
 
-Result<MeshData> import_glb(std::span<const std::uint8_t>, const ImportSettings&, const ImportLimits&)
+Result<MeshData> import_glb(std::span<const std::uint8_t>, const ImportSettings&, const ImportLimits&, const PackedImages&)
 {
 	return fail(ErrorCode::InvalidState, "this build has no GLB support (cgltf was not found in the dependency tree)");
+}
+
+Result<ImageSize> image_size(std::span<const std::uint8_t>)
+{
+	return fail(ErrorCode::InvalidState, "this build has no PNG/JPEG support (stb_image was not found in the dependency tree)");
 }
 
 Result<TextureData> import_image(std::span<const std::uint8_t>, const ImportSettings&, const ImportLimits&)
@@ -203,8 +210,8 @@ bool required_extension_supported(std::string_view name) noexcept
 
 class GlbImporter {
 public:
-	GlbImporter(cgltf_data& data, const ImportSettings& settings, const ImportLimits& limits) noexcept
-		: data_(data), settings_(settings), limits_(limits)
+	GlbImporter(cgltf_data& data, const ImportSettings& settings, const ImportLimits& limits, const PackedImages& packed) noexcept
+		: data_(data), settings_(settings), limits_(limits), packed_(packed)
 	{
 	}
 
@@ -240,6 +247,7 @@ private:
 	cgltf_data& data_;
 	const ImportSettings& settings_;
 	const ImportLimits& limits_;
+	const PackedImages& packed_;
 	MeshData mesh_;
 	std::map<std::pair<const cgltf_image*, bool>, int> images_; // By image and color space.
 	std::set<std::string> warnings_;
@@ -853,6 +861,23 @@ private:
 			}
 			decoded = import_image({static_cast<const std::uint8_t*>(bytes), size}, settings, limits_);
 			std::free(bytes);
+		} else if (image.uri && std::string_view(image.uri).starts_with(packed_image_uri)) {
+			if (!packed_) {
+				return fail(ErrorCode::InvalidState, "its pictures were compressed when the game was packed, and can only be read from that pack");
+			}
+			auto found = packed_(std::string_view(image.uri).substr(packed_image_uri.size()));
+			if (!found) {
+				return found.error();
+			}
+			if (found.value()->srgb != srgb) {
+				auto same = *found.value();
+				same.srgb = srgb;
+				found = std::make_shared<const TextureData>(std::move(same));
+			}
+			mesh_.images.push_back(std::move(found.value()));
+			const int index = static_cast<int>(mesh_.images.size()) - 1;
+			images_.emplace(std::make_pair(&image, srgb), index);
+			return index;
 		} else {
 			return fail(ErrorCode::ParseError, "an image is stored in an external file; export the model with embedded images");
 		}
@@ -1061,7 +1086,7 @@ private:
 
 bool gltf_import_available() noexcept { return true; }
 
-Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSettings& settings, const ImportLimits& limits)
+Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSettings& settings, const ImportLimits& limits, const PackedImages& packed)
 {
 	if (bytes.size() > limits.max_source_bytes) {
 		return fail(ErrorCode::InvalidArgument, "the model exceeds the size limit");
@@ -1094,7 +1119,7 @@ Result<MeshData> import_glb(std::span<const std::uint8_t> bytes, const ImportSet
 	if (const cgltf_result valid = cgltf_validate(data.get()); valid != cgltf_result_success) {
 		return fail(ErrorCode::ParseError, std::string("Invalid GLB: ") + describe(valid));
 	}
-	auto mesh = GlbImporter(*data, settings, limits).run();
+	auto mesh = GlbImporter(*data, settings, limits, packed).run();
 	if (mesh) {
 		make_mesh_levels(mesh.value(), settings);
 	}
@@ -1137,6 +1162,16 @@ Result<EnvironmentData> import_hdr(std::span<const std::uint8_t> bytes, const Im
 		}
 	}
 	return out;
+}
+
+Result<ImageSize> image_size(std::span<const std::uint8_t> bytes)
+{
+	int width = 0, height = 0, channels = 0;
+	if (bytes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+		!stbi_info_from_memory(bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels) || width <= 0 || height <= 0) {
+		return fail(ErrorCode::ParseError, "not a valid PNG or JPEG image");
+	}
+	return ImageSize{static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
 }
 
 Result<TextureData> import_image(std::span<const std::uint8_t> bytes, const ImportSettings& settings, const ImportLimits& limits)

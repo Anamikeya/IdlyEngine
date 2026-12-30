@@ -1,0 +1,5 @@
+DeadSignal.apk: 54 files, 0 tests []; 1 .glb, 1 .hdr, 12 .jpg, 12 .material, 26 .meta, 1 .project, 1 .scene
+District.apk: 409 files, 0 tests []; 201 .glb, 1 .lua, 202 .meta, 1 .project, 4 .scene
+FullRoom.apk: 3027 files, 0 tests []; 300 .glb, 1 .lua, 304 .material, 1509 .meta, 904 .png, 1 .project, 8 .scene
+PhysicsShooter.apk: 78 files, 0 tests []; 5 .effect, 2 .glb, 1 .hdr, 12 .jpg, 2 .lua, 16 .material, 38 .meta, 1 .project, 1 .scene
+ThirdPerson.apk: 28 files, 0 tests []; 1 .animgraph, 1 .glb, 2 .lua, 8 .material, 13 .meta, 1 .obj, 1 .project, 1 .scene

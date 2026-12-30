@@ -287,6 +287,41 @@ ENGINE_TEST(teleports_new_entities_and_host_writes_are_drawn_where_they_are)
 	ENGINE_CHECK(!h.drawn_world(e.scene, walker, 0.5).has_value());
 }
 
+// Milestone 14, slice 1c: a first-person view that the tick turned (a held character sitting down) and the mouse turned
+// since. It keeps the tick's blend, with the mouse's turn on top; dropping the blend made it jump ahead and back.
+ENGINE_TEST(a_look_between_ticks_is_drawn_on_top_of_the_ticks_own_turn)
+{
+	const auto facing = [](double degrees) {
+		Transform t = at(0, 1.6, 0);
+		const double half = degrees * std::numbers::pi / 360;
+		t.rotation = {0, std::sin(half), 0, std::cos(half)};
+		return t;
+	};
+	const auto degrees_of = [](const Transform& t) { return 2 * std::atan2(t.rotation.y, t.rotation.w) * 180 / std::numbers::pi; };
+	Edits e;
+	const auto eye = e.add("Eye", facing(0));
+	TransformHistory h;
+	h.begin_tick(e.scene);
+	e.move(eye, facing(10));
+	h.end_tick(e.scene);
+	const auto quiet = h.drawn_local(e.scene, eye, 0.5);
+	ENGINE_REQUIRE(quiet.has_value());
+	ENGINE_CHECK_NEAR(degrees_of(*quiet), 5.0, 1e-3);
+	e.move(eye, facing(12)); // The mouse: 2 degrees more.
+	for (const double alpha : {0.0, 0.5, 1.0}) {
+		const auto looked = h.drawn_local(e.scene, eye, alpha);
+		ENGINE_REQUIRE(looked.has_value());
+		ENGINE_CHECK_NEAR(degrees_of(*looked), 10 * alpha + 2, 1e-2);
+	}
+	// A host that moved it too has put it somewhere: it is drawn there.
+	Transform put = facing(12);
+	put.position.x = 1;
+	e.move(eye, put);
+	const auto there = h.drawn_local(e.scene, eye, 0.5);
+	ENGINE_REQUIRE(there.has_value());
+	ENGINE_CHECK(*there == put);
+}
+
 // Milestone 12, slice 1b: the history is told what the tick's commits touched. It must say what comparing every entity
 // before and after the tick says, whatever happened in between.
 ENGINE_TEST(the_history_says_what_comparing_the_whole_scene_says)

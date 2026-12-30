@@ -8,6 +8,8 @@
 #include "engine/runtime/project_settings.h"
 #include "engine/test/test.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -498,4 +500,477 @@ ENGINE_TEST(fingers_keep_their_roles_as_the_android_host_gave_them)
 	fingers.up(42);
 	fingers.reset();
 	ENGINE_CHECK(fingers.fingers() == 0 && !fingers.aim().held);
+}
+
+// ---- Milestone 14, slice 2e: a button for each line of what can be done, and taps ----
+
+namespace {
+
+constexpr float phone_w = 1640, phone_h = 720;
+using std::chrono::milliseconds;
+
+const std::string proof_input = third_person_input + "input_action \"Interact\" key:E\ninput_action \"InteractNext\" key:Tab\n";
+
+InteractionOffer offer_of(std::size_t lines, const std::string &way_out = {})
+{
+	InteractionOffer offer;
+	offer.target = lines ? 41 : 0;
+	for (std::size_t i = 0; i < lines; ++i) offer.lines.push_back({"act" + std::to_string(i), "Do number " + std::to_string(i), "", i == 0, offer.target});
+	offer.way_out = way_out;
+	return offer;
+}
+
+bool held(const InputFrame &frame, std::string_view action) { return frame.named_held[*frame.names->action_index(action)] != 0; }
+
+const TouchControls::PlacedButton *fixed(const TouchControls &controls, std::string_view action)
+{
+	for (const auto &b : controls.buttons())
+		if (b.action == action) return &b;
+	return nullptr;
+}
+
+// The open screen on the look's side, clear of every button.
+constexpr float open_x = 900, open_y = 250;
+
+// Two fingers on the open screen are a tap or a look, by how long and how far; what each gave.
+struct Told {
+	bool tap = false;
+	double look = 0;
+};
+Told finger(float from_x, float dx, std::int64_t held_us, std::int64_t told_us, bool back = false)
+{
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	const InteractionOffer nothing;
+	rig.controls.show_offer(&nothing, false);
+	(void)rig.controls.read(rig.fingers);
+	const auto start = std::chrono::seconds(5);
+	rig.fingers.down(1, from_x, open_y, start);
+	Told told;
+	const auto read = [&](std::int64_t us) {
+		rig.fingers.pass(start + std::chrono::microseconds(us));
+		const auto touch = rig.controls.read(rig.fingers);
+		told.tap = told.tap || touch.tap.has_value();
+		for (const auto &[axis, by] : touch.motion)
+			if (axis == "look_x") told.look += by;
+	};
+	read(1000);
+	if (dx != 0) rig.fingers.moved(1, from_x + dx, open_y, start + milliseconds(20));
+	if (back) rig.fingers.moved(1, from_x, open_y, start + milliseconds(40));
+	read(told_us); // The last frame before the lift is told of.
+	rig.fingers.up(1, start + std::chrono::microseconds(held_us));
+	read(told_us + 1000);
+	return told;
+}
+
+} // namespace
+
+ENGINE_TEST(a_tap_and_a_look_are_told_apart_at_the_limits)
+{
+	const float reach = touch_tap_reach * dp;
+	const auto at_the_limit = finger(open_x, reach, 200'000, 190'000);
+	ENGINE_CHECK(at_the_limit.tap && at_the_limit.look == 0);
+	const auto too_far = finger(open_x, reach + 0.5f, 60'000, 50'000);
+	ENGINE_CHECK(!too_far.tap && too_far.look > 0);
+	const auto too_long = finger(open_x, reach, 201'000, 190'000);
+	ENGINE_CHECK(!too_long.tap && too_long.look > 0);
+	// Out and back is a look that ends where it began.
+	const auto and_back = finger(open_x, reach + 0.5f, 60'000, 50'000, true);
+	ENGINE_CHECK(!and_back.tap);
+	ENGINE_CHECK_NEAR(and_back.look, 0.0, 1e-4);
+	// Told of late, but lifted in time: a tap still; and not when the frame came much later.
+	const auto late = finger(open_x, 4, 195'000, 240'000);
+	ENGINE_CHECK(late.tap && late.look == 0);
+	const auto later = finger(open_x, 4, 195'000, 260'000);
+	ENGINE_CHECK(!later.tap && later.look > 0);
+	// The stick's side as well: there a tap is a tap, and no step.
+	const auto on_the_stick = finger(300, 0, 100'000, 90'000);
+	ENGINE_CHECK(on_the_stick.tap);
+
+	// Never both and never neither, all over the limits.
+	for (std::int64_t ms = 150; ms <= 330; ms += 6)
+		for (float dx = 1; dx < 40; dx += 1.7f) {
+			const auto told = finger(open_x, dx, ms * 1000, ms * 1000 - 500);
+			if (told.tap == (told.look != 0)) std::fprintf(stderr, "%lld ms, %.1f px: %d and %f\n", static_cast<long long>(ms), double(dx), told.tap, told.look);
+			ENGINE_REQUIRE(told.tap == (told.look == 0));
+			ENGINE_REQUIRE(told.tap == (ms <= 200 && dx <= reach));
+		}
+}
+
+ENGINE_TEST(what_a_look_was_kept_back_is_not_lost)
+{
+	// The same drag with and without taps watched: as much look in the end, and the stick where the thumb is.
+	double looked[2]{};
+	float pushed[2]{};
+	for (const bool watched : {false, true}) {
+		Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+		const InteractionOffer nothing;
+		rig.controls.show_offer(watched ? &nothing : nullptr, false);
+		(void)rig.controls.read(rig.fingers);
+		rig.fingers.down(1, open_x, open_y, milliseconds(1000));
+		rig.fingers.down(2, 300, 500, milliseconds(1000));
+		for (int i = 1; i <= 12; ++i) {
+			const auto at = milliseconds(1000 + 16 * i);
+			rig.fingers.moved(1, open_x + 5 * float(i), open_y, at);
+			rig.fingers.moved(2, 300, 500 - 6 * float(i), at);
+			rig.fingers.pass(at);
+			const auto touch = rig.controls.read(rig.fingers);
+			ENGINE_CHECK(!touch.tap);
+			for (const auto &[axis, by] : touch.motion)
+				if (axis == "look_x") looked[watched] += by;
+			for (const auto &[axis, value] : touch.axes)
+				if (axis == "move_y") pushed[watched] = value;
+		}
+	}
+	ENGINE_CHECK(looked[0] > 0 && pushed[0] > 0.5f);
+	ENGINE_CHECK_NEAR(looked[0], looked[1], 1e-3);
+	ENGINE_CHECK_NEAR(double(pushed[0]), double(pushed[1]), 1e-6);
+
+	// A finger that rests is a look after a moment, without moving any more; a cancelled one is nothing.
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	const InteractionOffer nothing;
+	rig.controls.show_offer(&nothing, false);
+	(void)rig.controls.read(rig.fingers);
+	rig.fingers.down(1, open_x, open_y, milliseconds(1000));
+	rig.fingers.moved(1, open_x + 8, open_y, milliseconds(1100));
+	rig.fingers.pass(milliseconds(1249));
+	ENGINE_CHECK_EQ(rig.fingers.take_look().x, 0.0f);
+	rig.fingers.pass(milliseconds(1251));
+	ENGINE_CHECK_EQ(rig.fingers.take_look().x, 8.0f);
+	rig.fingers.reset();
+	rig.fingers.down(1, open_x, open_y, milliseconds(2000));
+	rig.fingers.reset(); // Android's cancel.
+	rig.fingers.up(1, milliseconds(2050));
+	const auto touch = rig.controls.read(rig.fingers);
+	ENGINE_CHECK(!touch.tap && touch.motion.empty());
+}
+
+ENGINE_TEST(two_taps_and_a_thumb_on_the_stick_are_all_heard)
+{
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	const InteractionOffer nothing;
+	rig.controls.show_offer(&nothing, false);
+	(void)rig.frame();
+	rig.fingers.down(1, 300, 500, milliseconds(1000));
+	rig.fingers.moved(1, 300, 400, milliseconds(1020));
+	// One thumb walks and another finger looks round; a third taps: on the picture's middle, a quarter up.
+	rig.fingers.down(2, open_x, open_y, milliseconds(1100));
+	rig.fingers.moved(2, open_x + 60, open_y, milliseconds(1130));
+	rig.fingers.down(3, phone_w / 2, phone_h / 2 - 90, milliseconds(1140));
+	rig.fingers.moved(3, phone_w / 2 + 3, phone_h / 2 - 88, milliseconds(1160)); // It rolls as it lifts.
+	rig.fingers.up(3, milliseconds(1200));
+	const auto frame = rig.frame();
+	ENGINE_REQUIRE(frame.tap.has_value());
+	ENGINE_CHECK_NEAR(frame.tap->right, 0.0, 1e-6);
+	ENGINE_CHECK_NEAR(frame.tap->up, 0.25, 1e-6);
+	ENGINE_CHECK_NEAR(frame.tap->ago, 0.06, 1e-9); // From when it came down.
+	ENGINE_CHECK(frame.move_y > 0.5f && frame.look_x > 0);
+	ENGINE_CHECK(!rig.frame().tap); // Once.
+	// On a button a tap presses it and goes no further.
+	const Point roll = rig.button("Roll");
+	rig.fingers.down(4, roll.x, roll.y, milliseconds(1300));
+	rig.fingers.up(4, milliseconds(1350));
+	const auto pressed = rig.frame();
+	ENGINE_CHECK(!pressed.tap && pressed.went_down("Roll").value_or(false));
+}
+
+// In a scene with nothing to use everything is as before: no taps, no context buttons, and Interact's button its own.
+ENGINE_TEST(a_scene_with_nothing_to_use_has_the_controls_it_had)
+{
+	Rig rig(shooter_touch_layout(), InputBindings::shooter_defaults());
+	rig.controls.show_offer(nullptr, true);
+	ENGINE_CHECK(fixed(rig.controls, "Interact")->shown);
+	for (const auto &b : rig.controls.context_buttons()) ENGINE_CHECK(!b.shown);
+	rig.fingers.down(1, open_x, open_y, milliseconds(1000));
+	rig.fingers.moved(1, open_x + 3, open_y, milliseconds(1010));
+	const auto first = rig.frame();
+	ENGINE_CHECK(first.look_x > 0); // At once.
+	rig.fingers.up(1, milliseconds(1020));
+	ENGINE_CHECK(!rig.frame().tap);
+}
+
+ENGINE_TEST(context_buttons_cover_neither_each_other_nor_anything_else)
+{
+	struct Shape {
+		std::string name;
+		TouchLayout layout;
+	};
+	std::vector<Shape> shapes;
+	shapes.push_back({"proof", effective_touch_layout({}, bindings_of(proof_input))});
+	shapes.push_back({"shooter", shooter_touch_layout()});
+	std::string many = proof_input;
+	for (const char *name : {"One", "Two", "Three", "Four"}) many += "input_action \"" + std::string(name) + "\" key:F\n";
+	shapes.push_back({"six buttons", effective_touch_layout({}, bindings_of(many))});
+	ENGINE_CHECK(shapes.back().layout.buttons.size() == 6);
+	auto right_handed = shapes[0].layout;
+	right_handed.stick->right = true;
+	for (auto &b : right_handed.buttons) b.left = !b.left;
+	shapes.push_back({"stick on the right", right_handed});
+	for (const auto &folder : {fs::path(GAMEENGINE_TEST_TEMPLATES_DIR) / "Blank" / "Project", fs::path(GAMEENGINE_TEST_TEMPLATES_DIR) / "ThirdPerson" / "Project",
+			fs::path(GAMEENGINE_SAMPLES_DIR) / "PhysicsShooter", fs::path(GAMEENGINE_SAMPLES_DIR) / "InteractionProof"}) {
+		const auto settings = runtime::read_project_settings(folder);
+		ENGINE_REQUIRE(static_cast<bool>(settings));
+		shapes.push_back({folder.parent_path().filename().string() + "/" + folder.filename().string(), effective_touch_layout(settings.value().touch, settings.value().input)});
+	}
+	struct Size {
+		float w, h, density;
+	};
+	for (const auto &shape : shapes)
+		for (const Size size : {Size{1640, 720, 2}, Size{1600, 720, 2}, Size{2400, 1080, 3}, Size{1920, 1080, 3}, Size{1280, 720, 2}}) {
+			TouchControls controls(shape.layout);
+			controls.arrange(size.w, size.h, size.density);
+			const auto offer = offer_of(4, "Stand up");
+			controls.show_offer(&offer, true);
+			const float u = size.density;
+			float narrowest = 1000;
+			const auto &places = controls.context_buttons();
+			const auto wrong = [&](const char *what, std::size_t i) {
+				std::fprintf(stderr, "%s at %.0fx%.0f: button %zu %s\n", shape.name.c_str(), double(size.w), double(size.h), i, what);
+				ENGINE_CHECK(false);
+			};
+			for (std::size_t i = 0; i < places.size(); ++i) {
+				const auto &a = places[i];
+				const float left = a.x - a.width / 2, right = a.x + a.width / 2, top = a.y - a.height / 2, bottom = a.y + a.height / 2;
+				narrowest = std::min(narrowest, a.width / u);
+				if (!a.shown) wrong("is not shown", i);
+				if (left < 0 || top < 0 || right > size.w || bottom > size.h) wrong("leaves the screen", i);
+				const bool mirrored = shape.layout.stick && shape.layout.stick->right;
+				if (shape.layout.stick && (mirrored ? right > size.w * 0.58f : left < size.w * 0.42f)) wrong("is on the stick's side", i);
+				if (right > size.w - 56 * u && top < 56 * u) wrong("covers the pause button", i);
+				for (std::size_t j = i + 1; j < places.size(); ++j)
+					if (std::abs(places[j].x - a.x) < (places[j].width + a.width) / 2 && std::abs(places[j].y - a.y) < (places[j].height + a.height) / 2) wrong("covers another", i);
+				for (const auto &b : controls.buttons()) {
+					if (!b.shown) continue;
+					const float dx = b.x - std::clamp(b.x, left, right), dy = b.y - std::clamp(b.y, top, bottom);
+					if (std::hypot(dx, dy) < b.radius * 1.2f) wrong(("covers " + b.action).c_str(), i);
+				}
+			}
+			if (size.w == 1640) std::printf("%-26s 1640x720: buttons %.0f x %.0f dp\n", shape.name.c_str(), double(narrowest), double(places[0].height / u));
+			ENGINE_CHECK(places[0].height / u >= 30); // Still for a finger; 44 where nothing is in the way.
+			if (size.w == 1640) ENGINE_CHECK_NEAR(places[0].height / u, 44.0, 0.01);
+		}
+}
+
+ENGINE_TEST(no_action_is_shown_twice)
+{
+	for (const auto &lines : {proof_input, std::string()}) {
+		const auto bindings = lines.empty() ? InputBindings{} : bindings_of(lines);
+		auto layout = effective_touch_layout({}, bindings);
+		layout.buttons.push_back({"InteractNext", 330, 40, false, false, 24, "NEXT"}); // A game's own layout may name it.
+		TouchControls controls(layout);
+		controls.arrange(phone_w, phone_h, dp);
+		ENGINE_REQUIRE(fixed(controls, "InteractNext") && (fixed(controls, "Interact") || !lines.empty()));
+		for (std::size_t n = 0; n <= 4; ++n)
+			for (const std::string way_out : {"", "Stand up"})
+				for (const bool scripts : {false, true}) {
+					const auto offer = offer_of(n, way_out);
+					controls.show_offer(&offer, scripts);
+					// Every line on one button, in order, and the way out on its own; nothing else.
+					std::vector<std::string> shown;
+					for (const auto &b : controls.context_buttons())
+						if (b.shown) shown.push_back(b.way_out ? "out: " + b.text : b.line.action);
+					std::vector<std::string> wanted;
+					for (const auto &line : offer.lines) wanted.push_back(line.action);
+					if (!way_out.empty()) wanted.push_back("out: Stand up");
+					ENGINE_CHECK(shown == wanted);
+					// Interact does the marked line, and InteractNext marks another: neither has a button beside the lines'.
+					ENGINE_CHECK(!fixed(controls, "InteractNext")->shown);
+					if (const auto *interact = fixed(controls, "Interact")) ENGINE_CHECK_EQ(interact->shown, scripts && offer.empty());
+				}
+		InteractionOffer rising;
+		rising.doing = "Getting up";
+		controls.show_offer(&rising, false);
+		for (const auto &b : controls.context_buttons()) ENGINE_CHECK(!b.shown); // Only said.
+		ENGINE_CHECK_EQ(controls.doing(), std::string("Getting up"));
+	}
+}
+
+ENGINE_TEST(fingers_that_are_down_keep_what_they_do_while_the_buttons_change)
+{
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	const auto two = offer_of(2), none = offer_of(0), seated = offer_of(3, "Stand up");
+	rig.controls.show_offer(&none, true);
+	(void)rig.frame();
+	rig.fingers.down(1, 300, 500, milliseconds(1000));
+	rig.fingers.moved(1, 300, 400, milliseconds(1020));
+	const Point jump = rig.button("Jump");
+	rig.fingers.down(2, jump.x, jump.y, milliseconds(1000));
+	ENGINE_CHECK(held(rig.frame(), "Jump"));
+	for (int n = 0; n < 60; ++n) {
+		rig.controls.arrange(phone_w, phone_h, dp);
+		rig.controls.show_offer(n % 3 == 0 ? &two : n % 3 == 1 ? &seated : &none, n % 2 == 0);
+		rig.fingers.pass(milliseconds(1300 + 16 * n));
+		const auto frame = rig.frame();
+		ENGINE_REQUIRE(frame.move_y > 0.5f);
+		ENGINE_REQUIRE(held(frame, "Jump"));
+		ENGINE_REQUIRE(!frame.went_down("Jump").value_or(true));
+		ENGINE_REQUIRE(!frame.line && !frame.tap);
+	}
+	ENGINE_CHECK_EQ(rig.fingers.fingers(), std::size_t{2});
+}
+
+ENGINE_TEST(a_finger_does_what_its_button_said_once_and_nothing_that_comes_under_it)
+{
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	const auto &places = rig.controls.context_buttons();
+	auto two = offer_of(2);
+	rig.controls.show_offer(&two, false);
+	(void)rig.frame();
+	rig.fingers.down(1, places[1].x, places[1].y, milliseconds(1000));
+	const auto first = rig.frame();
+	ENGINE_REQUIRE(first.line.has_value());
+	ENGINE_CHECK((*first.line == TouchedLine{41, "act1"}));
+	ENGINE_CHECK(places[1].held);
+	ENGINE_CHECK(!first.went_down("Interact").value_or(false));
+	// Another thing comes under the finger, then the way out and nothing: it presses none of them, though it slides over them all.
+	auto other = offer_of(4, "Stand up");
+	other.target = 77;
+	const InteractionOffer nothing;
+	int at = 1;
+	for (const InteractionOffer *offer : std::initializer_list<const InteractionOffer *>{&other, &nothing, &other, &two}) {
+		rig.controls.show_offer(offer, true);
+		for (const auto &place : places) rig.fingers.moved(1, place.x, place.y, milliseconds(1000 + 20 * ++at));
+		for (const auto &b : rig.controls.buttons()) {
+			rig.fingers.moved(1, b.x, b.y, milliseconds(1000 + 20 * ++at));
+			const auto frame = rig.frame();
+			ENGINE_CHECK(!frame.line && !frame.tap);
+			ENGINE_CHECK(!frame.went_down(b.action).value_or(false));
+		}
+	}
+	rig.fingers.up(1, milliseconds(3000));
+	ENGINE_CHECK(!rig.frame().line);
+	// The next touch presses again; two at once are one, and a grey line can be pressed too: the chooser says why not.
+	two.lines[0].why = "Something is in the way";
+	rig.controls.show_offer(&two, false);
+	rig.fingers.down(2, places[0].x, places[0].y, milliseconds(4000));
+	rig.fingers.up(2, milliseconds(4004)); // Shorter than a frame.
+	const auto grey = rig.frame();
+	ENGINE_REQUIRE(grey.line.has_value());
+	ENGINE_CHECK_EQ(grey.line->action, std::string("act0"));
+	// The way out names nothing.
+	const auto seated = offer_of(0, "Stand up");
+	rig.controls.show_offer(&seated, false);
+	rig.fingers.down(3, places[4].x, places[4].y, milliseconds(5000));
+	const auto out = rig.frame();
+	ENGINE_REQUIRE(out.line.has_value());
+	ENGINE_CHECK((*out.line == TouchedLine{}));
+}
+
+// The line of what is in the hand is a button like the others, for that thing; PutDown has none beside it (slice 3a).
+ENGINE_TEST(a_held_things_line_has_a_button_for_that_thing)
+{
+	const std::string input = proof_input + "input_action \"PutDown\" key:G\n";
+	Rig rig(effective_touch_layout({}, bindings_of(input)), bindings_of(input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	ENGINE_CHECK(fixed(rig.controls, "PutDown") == nullptr);
+	auto offer = offer_of(2);
+	offer.lines[1].object = 99;
+	offer.lines[1].puts_down = true;
+	rig.controls.show_offer(&offer, false);
+	(void)rig.frame();
+	const auto &places = rig.controls.context_buttons();
+	rig.fingers.down(1, places[1].x, places[1].y, milliseconds(1000));
+	const auto put = rig.frame();
+	ENGINE_REQUIRE(put.line.has_value());
+	ENGINE_CHECK((*put.line == TouchedLine{99, "act1"}));
+}
+
+// A double tap on the way out, and a line that goes just before the finger lands: neither is a tap on what is behind.
+ENGINE_TEST(a_finger_on_a_button_that_has_just_gone_does_nothing)
+{
+	const InteractionOffer nothing;
+	for (const auto &[ms, spent] : {std::pair{16, true}, {120, true}, {290, true}, {340, false}})
+		for (const bool lifted_at_once : {true, false})
+			for (const std::size_t place : {std::size_t{4}, std::size_t{0}}) {
+				Rig rig(shooter_touch_layout(), InputBindings::shooter_defaults()); // Its Interact comes back as the offer goes.
+				rig.controls.arrange(phone_w, phone_h, dp);
+				const auto seated = offer_of(1, "Stand up");
+				rig.controls.show_offer(&seated, true);
+				rig.fingers.pass(milliseconds(1000));
+				(void)rig.frame();
+				const auto &b = rig.controls.context_buttons()[place];
+				const Point at{b.x, b.y};
+				rig.controls.show_offer(&nothing, true);
+				rig.fingers.pass(milliseconds(1000 + ms));
+				(void)rig.frame();
+				// The way out lies over Interact's own button, which has come back: later a finger there is for that.
+				const bool on_interact = place == 4;
+				const auto role = rig.controls.classify(at.x, at.y);
+				ENGINE_CHECK_EQ(role == TouchRole::Button, spent || on_interact);
+				rig.fingers.down(1, at.x, at.y, milliseconds(1005 + ms));
+				if (lifted_at_once) rig.fingers.up(1, milliseconds(1010 + ms));
+				const auto frame = rig.frame();
+				rig.fingers.up(1, milliseconds(1080 + ms));
+				const auto after = rig.frame();
+				ENGINE_CHECK_EQ(frame.tap.has_value() || after.tap.has_value(), !spent && !on_interact);
+				ENGINE_CHECK(!frame.line && !after.line);
+				for (const auto &round : rig.controls.buttons())
+					ENGINE_CHECK_EQ(frame.went_down(round.action).value_or(false) || after.went_down(round.action).value_or(false), !spent && on_interact && round.action == "Interact");
+			}
+	// Interact's own button goes as lines come: a finger on its way there is no tap either.
+	Rig rig(shooter_touch_layout(), InputBindings::shooter_defaults());
+	rig.controls.arrange(phone_w, phone_h, dp);
+	rig.controls.show_offer(&nothing, true);
+	rig.fingers.pass(milliseconds(1000));
+	(void)rig.frame();
+	const auto *use = fixed(rig.controls, "Interact");
+	ENGINE_REQUIRE(use->shown);
+	const Point at{use->x - use->radius, use->y}; // Its rim, clear of the lines.
+	const auto two = offer_of(2);
+	rig.controls.show_offer(&two, true);
+	const bool clear = std::none_of(rig.controls.context_buttons().begin(), rig.controls.context_buttons().end(), [&](const auto &b) { return b.shown && std::abs(at.x - b.x) <= b.width / 2 && std::abs(at.y - b.y) <= b.height / 2; });
+	rig.fingers.down(1, at.x, at.y, milliseconds(1010));
+	rig.fingers.up(1, milliseconds(1050));
+	const auto frame = rig.frame();
+	ENGINE_CHECK(!frame.tap && !frame.went_down("Interact").value_or(false));
+	ENGINE_CHECK_EQ(frame.line.has_value(), !clear);
+}
+
+ENGINE_TEST(a_thumb_that_takes_hold_of_the_stick_is_no_tap)
+{
+	Rig rig(effective_touch_layout({}, bindings_of(proof_input)), bindings_of(proof_input));
+	rig.controls.arrange(phone_w, phone_h, dp);
+	const InteractionOffer nothing;
+	rig.controls.show_offer(&nothing, false);
+	(void)rig.frame();
+	const Point hint = rig.controls.stick_hint();
+	const float r = rig.controls.stick_radius();
+	struct Place {
+		float dx, dy;
+		bool tap;
+	};
+	int id = 0;
+	for (const Place p : {Place{0, 0, false}, {r * 0.95f, 0, false}, {0, -r * 0.95f, false}, {r * 1.05f, 0, true}, {0, -r * 1.05f, true}}) {
+		const auto at = milliseconds(1000 * ++id);
+		rig.fingers.down(id, hint.x + p.dx, hint.y + p.dy, at);
+		rig.fingers.up(id, at + milliseconds(80));
+		ENGINE_CHECK_EQ(rig.frame().tap.has_value(), p.tap);
+	}
+	// And it pushes at once, with nothing kept back.
+	rig.fingers.down(20, hint.x, hint.y, milliseconds(20000));
+	rig.fingers.moved(20, hint.x, hint.y - 15, milliseconds(20010));
+	ENGINE_CHECK_NEAR(double(rig.fingers.move().amount), 15.0 / double(r), 1e-6);
+}
+
+ENGINE_TEST(a_line_and_a_tap_wait_for_the_next_tick)
+{
+	InputFrame waiting, quiet, later;
+	waiting.line = TouchedLine{5, "open"};
+	waiting.tap = ScreenPoint{0.5, 0.25};
+	waiting.merge_later(quiet); // A frame without a tick.
+	ENGINE_CHECK(waiting.line && waiting.tap);
+	later.line = TouchedLine{6, "close"};
+	waiting.merge_later(later);
+	ENGINE_CHECK_EQ(waiting.line->action, std::string("close"));
+	waiting.use_once();
+	ENGINE_CHECK(!waiting.line && !waiting.tap);
+
+	InputMap map(InputBindings::shooter_defaults());
+	ScreenTouch touch;
+	touch.line = TouchedLine{5, "open"};
+	map.set_screen_touch(touch);
+	map.release_all(); // Pause, or the focus gone.
+	ENGINE_CHECK(!map.take(1.0 / 60).line);
 }

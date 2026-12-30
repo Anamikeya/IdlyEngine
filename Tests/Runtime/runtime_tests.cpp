@@ -4,6 +4,7 @@
 #include "engine/test/test.h"
 
 #include <engine/assets/content_pack.h>
+#include <engine/runtime/content_loading.h>
 #include <engine/runtime/frame_parts.h>
 #include <engine/runtime/game_content.h>
 #include <engine/runtime/phone_graphics.h>
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -332,6 +334,34 @@ ENGINE_TEST(phone_graphics_defaults_then_the_project_then_the_extras)
 	ENGINE_CHECK(odd.scale == 0.25f && odd.msaa == 4 && !odd.fxaa && odd.shadows == 0 && odd.skinned == 4096 && !odd.autopilot);
 }
 
+// Milestone 14, slice 0: the extras that measure.
+ENGINE_TEST(phone_extras_that_measure_are_read_and_bounded)
+{
+	std::map<std::string, std::string> extras;
+	const auto extra = [&](const char* name) {
+		const auto found = extras.find(name);
+		return found == extras.end() ? std::string() : found->second;
+	};
+	const auto plain = phone_graphics({}, extra);
+	ENGINE_CHECK(plain.time_pictures.empty() && !plain.resume && plain.fill_memory == 0);
+	extras = {{"time_pictures", "60,900,1800"}, {"resume", "1"}, {"fill_memory", "1200"}};
+	const auto asked = phone_graphics({}, extra);
+	ENGINE_CHECK((asked.time_pictures == std::vector<std::uint64_t>{60, 900, 1800}));
+	ENGINE_CHECK_EQ(describe(asked), std::string("Graphics: scale 0.60, msaa 1, fxaa 1, shadows up to 1 within 30 m, pictures timed at ticks 60,900,1800, resumes by itself, fills memory up to 1200 MiB"));
+	extras = {{"time_pictures", "soon"}, {"resume", "yes"}, {"fill_memory", "99999"}};
+	const auto odd = phone_graphics({}, extra);
+	ENGINE_CHECK(odd.time_pictures.empty() && !odd.resume && odd.fill_memory == max_fill_memory);
+	extras = {{"fill_memory", "-5"}};
+	ENGINE_CHECK_EQ(phone_graphics({}, extra).fill_memory, 0);
+	for (const char* bad : {"", "0", "5,5", "9,3", "5,", ",5", "5;6", "5 6", "-5", "1.5", "99999999999", "1,2,3,4,5,6,7,8,9"}) {
+		const auto refused = parse_timed_ticks(bad);
+		if (refused) engine::test::report_failure(__FILE__, __LINE__, std::string("taken: ") + bad);
+	}
+	const auto eight = parse_timed_ticks("1,2,3,4,5,6,7,8");
+	ENGINE_REQUIRE(static_cast<bool>(eight));
+	ENGINE_CHECK_EQ(eight.value().size(), max_timed_pictures);
+}
+
 ENGINE_TEST(only_the_district_changes_the_phones_graphics)
 {
 	const auto root = sample.parent_path().parent_path();
@@ -412,7 +442,7 @@ ENGINE_TEST(project_settings_files_and_defaults)
 	ENGINE_CHECK(shooter.value().package_scenes.empty());
 	ENGINE_CHECK_EQ(shooter.value().credits, std::string("ASSET_LICENSES.md"));
 	const auto scenes = project_scene_files(sample);
-	ENGINE_CHECK(scenes == (std::vector<std::string>{"horde_arena.scene", "lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
+	ENGINE_CHECK(scenes == (std::vector<std::string>{"Tests/scripts.scene", "horde_arena.scene", "lighting_test.scene", "physics_shooter.scene", "script_stress.scene", "stress_test.scene"}));
 	// A project without one: named after its folder, starting with the scene given, or the first there is.
 	const auto folder = fs::temp_directory_path() / "engine-runtime-project" / "My Game";
 	fs::remove_all(folder.parent_path());
@@ -736,4 +766,288 @@ ENGINE_TEST(particles_past_what_a_frame_draws_are_a_content_problem)
 	ENGINE_CHECK_EQ(eleven, std::size_t(220000));
 	ENGINE_REQUIRE(eleven_problems.size() == 1);
 	ENGINE_CHECK_EQ(eleven_problems[0], std::string("Effects: more than 200000 particles are alive at once; a frame draws 200000 and leaves the rest out"));
+}
+
+// Milestone 14, slice 6a: whether a package compresses the textures.
+ENGINE_TEST(the_textures_line_round_trips_and_is_checked)
+{
+	ProjectSettings s;
+	s.name = "House";
+	s.start_scene = "house.scene";
+	const auto plain = write_project_settings(s);
+	ENGINE_CHECK(plain.find("textures") == std::string::npos);
+	s.compress_textures = true;
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, plain + "textures compressed\n");
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	for (const char* bad : {"", " plain", " compressed 1", " compressed\ntextures compressed"}) {
+		ENGINE_CHECK(!parse_project_settings(plain + "textures" + bad + "\n"));
+	}
+}
+
+// Milestone 14, slice 2d: the colour round what can be used.
+ENGINE_TEST(the_highlight_line_round_trips_and_is_checked)
+{
+	ProjectSettings s;
+	s.name = "House";
+	s.start_scene = "house.scene";
+	const auto plain = write_project_settings(s);
+	ENGINE_CHECK(plain.find("highlight") == std::string::npos); // Left at its colour, the file is as before.
+	s.highlight = std::array{0.0, 0.5, 1.0};
+	const auto text = write_project_settings(s);
+	ENGINE_CHECK_EQ(text, plain + "highlight 0 0.5 1\n");
+	const auto read = parse_project_settings(text);
+	ENGINE_REQUIRE(static_cast<bool>(read));
+	ENGINE_CHECK(read.value() == s);
+	s.highlight.reset();
+	ENGINE_CHECK_EQ(write_project_settings(s), plain + "highlight none\n");
+	const auto none = parse_project_settings(plain + "highlight none\n");
+	ENGINE_REQUIRE(static_cast<bool>(none));
+	ENGINE_CHECK(!none.value().highlight.has_value());
+	for (const char* bad : {"", " red", " 1 1", " 1 1 1 1", " 1 1 1.5", " -0.1 0 0", " nan 0 0", " none 1", " 1 1 1\nhighlight none"}) {
+		const auto refused = parse_project_settings(plain + "highlight" + bad + "\n");
+		ENGINE_CHECK(!refused);
+		if (refused) std::fprintf(stderr, "taken: 'highlight%s'\n", bad);
+	}
+	s.highlight = std::array{0.0, 2.0, 0.0};
+	ENGINE_CHECK(!validate_project_settings(s));
+}
+
+// ---- Loading in steps (Milestone 14, slice 6c) ----
+
+ENGINE_TEST(a_scene_loaded_in_steps_leaves_nothing_for_its_first_frame)
+{
+	for (const char* name : {"physics_shooter.scene", "horde_arena.scene"}) {
+		const auto scene = read_sample(name);
+		GameContent content;
+		ENGINE_REQUIRE(static_cast<bool>(content.open(sample / "Assets")));
+		ContentLoading loading(content, scene);
+		ENGINE_REQUIRE(loading.size() > 5);
+		ENGINE_CHECK_NEAR(loading.fraction(), 0.0, 1e-9);
+		// With no time at all each step still loads one, and the bar only grows.
+		double before = 0;
+		std::size_t steps = 0;
+		while (!loading.step(std::chrono::nanoseconds(0))) {
+			ENGINE_REQUIRE(++steps < 10000);
+			ENGINE_CHECK(loading.fraction() >= before);
+			ENGINE_CHECK(loading.fraction() < 1);
+			before = loading.fraction();
+		}
+		ENGINE_CHECK_EQ(steps + 1, loading.size());
+		ENGINE_CHECK_NEAR(loading.fraction(), 1.0, 0);
+		ENGINE_CHECK(!loading.slowest().what.empty());
+		ENGINE_CHECK(loading.step(std::chrono::nanoseconds(0))); // Done stays done.
+		const std::size_t loaded = content.database()->cached_count();
+		const auto held = content.held_bytes().total();
+		ENGINE_CHECK(loaded > 5);
+		// Neither starting the run nor its first frame reads anything more. What scripts bring in comes with the ticks.
+		auto run = PlaySession::start(scene, content, {});
+		ENGINE_REQUIRE(static_cast<bool>(run));
+		std::vector<std::string> problems;
+		(void)frame(*run.value(), problems);
+		ENGINE_CHECK_EQ(content.database()->cached_count(), loaded);
+		ENGINE_CHECK_EQ(content.held_bytes().total(), held);
+	}
+}
+
+// No file that names others: nothing to read before the list is there, and it is as long as it will be from the start.
+ENGINE_TEST(a_scene_without_materials_is_loaded_in_steps_too)
+{
+	for (const std::string what : {"models", "texture", "animator", "environment"}) {
+		GameContent content;
+		ENGINE_REQUIRE(static_cast<bool>(content.open(sample / "Assets")));
+		const auto ref = [&](const char* path) {
+			const auto meta = content.database()->find(std::string_view(path));
+			ENGINE_REQUIRE(meta.has_value());
+			return AssetRef{meta->id.value, meta->path};
+		};
+		SceneSnapshot scene;
+		const auto add = [&](const char* name) -> EntityRecord& {
+			EntityRecord e;
+			e.id = scene.entities.size() + 1;
+			e.name = name;
+			scene.entities.push_back(e);
+			scene.next_id = scene.entities.size() + 1;
+			return scene.entities.back();
+		};
+		add("Camera").components.camera = CameraComponent{};
+		std::size_t expected = 0;
+		if (what == "models") {
+			for (const char* model : {"models/WaterBottle.glb", "models/Mannequin.glb", "models/WaterBottle.glb"}) {
+				auto& e = add("Thing");
+				e.components.mesh = MeshComponent{};
+				e.components.mesh->mesh_asset = ref(model);
+			}
+			expected = 2;
+		} else if (what == "texture") {
+			auto& e = add("Crate");
+			e.components.mesh = MeshComponent{};
+			e.components.mesh->texture = ref("textures/floor_base.jpg");
+			expected = 1;
+		} else if (what == "animator") {
+			auto& e = add("Someone");
+			e.components.mesh = MeshComponent{};
+			e.components.mesh->mesh_asset = ref("models/Mannequin.glb");
+			e.components.animator = AnimatorComponent{};
+			expected = 2; // The model, and its clips.
+		} else {
+			auto& e = add("Sky");
+			e.components.environment = EnvironmentComponent{};
+			e.components.environment->source = EnvironmentSource::Image;
+			e.components.environment->image = ref("environments/sky_1k.hdr");
+			expected = 1;
+		}
+		ContentLoading loading(content, scene);
+		ENGINE_CHECK(!loading.done());
+		ENGINE_CHECK_EQ(loading.size(), expected);
+		ENGINE_CHECK_NEAR(loading.fraction(), 0.0, 0);
+		ENGINE_CHECK_EQ(content.database()->cached_count(), std::size_t(0));
+		// One asset a step when there is no time at all.
+		double before = 0;
+		for (std::size_t step = 1; step <= expected; ++step) {
+			ENGINE_CHECK_EQ(loading.step(std::chrono::nanoseconds(0)), step == expected);
+			ENGINE_CHECK(loading.fraction() > before);
+			before = loading.fraction();
+			if (what == "models") ENGINE_CHECK_EQ(content.database()->cached_count(), step);
+		}
+		ENGINE_CHECK(loading.done());
+		ENGINE_CHECK_NEAR(loading.fraction(), 1.0, 0);
+		ENGINE_CHECK_EQ(loading.size(), expected);
+		const std::size_t loaded = content.database()->cached_count();
+		const auto held = content.held_bytes().total();
+		ENGINE_CHECK(loaded > 0);
+		auto run = PlaySession::start(scene, content, {});
+		ENGINE_REQUIRE(static_cast<bool>(run));
+		std::vector<std::string> problems;
+		(void)frame(*run.value(), problems);
+		ENGINE_CHECK(problems.empty());
+		ENGINE_CHECK_EQ(content.database()->cached_count(), loaded);
+		ENGINE_CHECK_EQ(content.held_bytes().total(), held);
+	}
+}
+
+ENGINE_TEST(what_cannot_be_loaded_in_steps_is_said_by_the_frame_as_before)
+{
+	SceneSnapshot scene;
+	EntityRecord e;
+	e.id = 1;
+	e.name = "Crate";
+	e.components.mesh = MeshComponent{};
+	e.components.mesh->mesh_asset = AssetRef{0x1234, "models/none.glb"};
+	e.components.mesh->material = AssetRef{0x1235, "materials/none.material"};
+	scene.entities.push_back(e);
+	scene.next_id = 2;
+	const auto problems_of = [&](bool in_steps) {
+		GameContent content;
+		ENGINE_REQUIRE(static_cast<bool>(content.open(sample / "Assets")));
+		if (in_steps) {
+			ContentLoading loading(content, scene);
+			for (int i = 0; i < 100 && !loading.step(std::chrono::nanoseconds(0)); ++i) {
+			}
+			ENGINE_CHECK(loading.done());
+		}
+		auto run = PlaySession::start(scene, content, {});
+		ENGINE_REQUIRE(static_cast<bool>(run));
+		std::vector<std::string> problems;
+		(void)frame(*run.value(), problems);
+		return problems;
+	};
+	const auto at_once = problems_of(false), in_steps = problems_of(true);
+	ENGINE_CHECK_EQ(at_once.size(), std::size_t(2));
+	ENGINE_CHECK(at_once == in_steps);
+	// A scene with nothing to load is done at once.
+	GameContent content;
+	ContentLoading nothing(content, SceneSnapshot{});
+	ENGINE_CHECK(nothing.done());
+	ENGINE_CHECK_NEAR(nothing.fraction(), 1.0, 0);
+	ENGINE_CHECK(nothing.step(std::chrono::nanoseconds(0)));
+}
+
+ENGINE_TEST(the_mannequins_clips_take_five_mebibytes_less_once_they_are_built)
+{
+	const fs::path project = fs::path(GAMEENGINE_TEMPLATES_DIR) / "ThirdPerson" / "Project";
+	GameContent content;
+	ENGINE_REQUIRE(static_cast<bool>(content.open(project / "Assets")));
+	const auto meta = content.database()->find(std::string_view("models/Mannequin.glb"));
+	ENGINE_REQUIRE(meta.has_value());
+	EntityRecord e;
+	e.id = 1;
+	e.name = "Player";
+	e.components.mesh = MeshComponent{};
+	e.components.mesh->mesh_asset = AssetRef{meta->id.value, meta->path};
+	e.components.animator = AnimatorComponent{};
+	std::string problem;
+	const auto model = content.model(e.components.mesh->mesh_asset);
+	ENGINE_REQUIRE(model != nullptr);
+	ENGINE_CHECK_EQ(content.release_clip_keys(), std::size_t(0)); // Nothing is built from them yet.
+	const auto clips = content.clips_for(e, problem);
+	ENGINE_REQUIRE(clips != nullptr);
+	std::vector<std::pair<std::string, float>> names;
+	for (const auto& clip : model->clips) names.emplace_back(clip.name, clip.duration);
+	// As the code before this slice had them: the keys, and every clip built twice.
+	const auto rig = content.rig_for(model, problem);
+	const auto twice = animation::ClipSet::build(rig, model->skin, model->clips);
+	ENGINE_REQUIRE(static_cast<bool>(twice));
+	const std::size_t held = content.held_bytes().total();
+	const std::size_t freed = content.release_clip_keys();
+	ENGINE_CHECK_EQ(held - content.held_bytes().total(), freed);
+	const std::size_t saved = freed + twice.value()->byte_size() - clips->byte_size();
+	std::printf("The mannequin's clips: keys %zu bytes, built %zu, before this slice built %zu: %.2f MiB less\n", freed, clips->byte_size(), twice.value()->byte_size(),
+		double(saved) / (1 << 20));
+	ENGINE_CHECK(saved >= std::size_t(5) << 20);
+	ENGINE_CHECK_EQ(content.release_clip_keys(), std::size_t(0));
+	// The model is the same data and still says what its clips are called and how long they last.
+	ENGINE_CHECK(content.model(e.components.mesh->mesh_asset) == model);
+	ENGINE_REQUIRE(model->clips.size() == names.size());
+	for (std::size_t i = 0; i < names.size(); ++i) {
+		ENGINE_CHECK_EQ(model->clips[i].name, names[i].first);
+		ENGINE_CHECK_NEAR(model->clips[i].duration, names[i].second, 0);
+		ENGINE_CHECK(model->clips[i].tracks.empty() && model->clips[i].keys_released);
+	}
+	ENGINE_CHECK(content.clips_for(e, problem) == clips);
+}
+
+ENGINE_TEST(clips_asked_for_on_another_model_after_their_keys_are_gone_are_read_again)
+{
+	const fs::path from = fs::path(GAMEENGINE_TEMPLATES_DIR) / "ThirdPerson" / "Project" / "Assets" / "models" / "Mannequin.glb";
+	const fs::path folder = fs::temp_directory_path() / "gameengine_runtime_released_keys";
+	std::error_code ec;
+	fs::remove_all(folder, ec);
+	fs::create_directories(folder);
+	fs::copy_file(from, folder / "first.glb");
+	fs::copy_file(from, folder / "second.glb");
+	{
+		GameContent content;
+		ENGINE_REQUIRE(static_cast<bool>(content.open(folder)));
+		const auto played = [&](const char* model) {
+			EntityRecord e;
+			e.id = 1;
+			e.name = model;
+			e.components.mesh = MeshComponent{};
+			e.components.mesh->mesh_asset = AssetRef{content.database()->find(std::string_view(model))->id.value, model};
+			e.components.animator = AnimatorComponent{};
+			e.components.animator->clips = AssetRef{content.database()->find(std::string_view("first.glb"))->id.value, "first.glb"};
+			std::string problem;
+			const auto clips = content.clips_for(e, problem);
+			ENGINE_CHECK_EQ(problem, std::string());
+			ENGINE_REQUIRE(clips != nullptr);
+			return clips;
+		};
+		const auto first = played("first.glb");
+		ENGINE_CHECK(content.release_clip_keys() > 0);
+		const auto held = content.held_bytes().total();
+		const auto second = played("second.glb");
+		ENGINE_CHECK(second != first);
+		ENGINE_CHECK_EQ(second->byte_size(), first->byte_size());
+		ENGINE_CHECK_EQ(second->size(), first->size());
+		// The keys read again went with the build: only the second model has come, with keys of its own that nothing plays.
+		const auto second_model = content.model(AssetRef{content.database()->find(std::string_view("second.glb"))->id.value, "second.glb"});
+		ENGINE_REQUIRE(second_model != nullptr);
+		ENGINE_CHECK(content.held_bytes().total() > held);
+		const auto first_model = content.model(AssetRef{content.database()->find(std::string_view("first.glb"))->id.value, "first.glb"});
+		ENGINE_CHECK(first_model->clips.front().keys_released && !second_model->clips.front().keys_released);
+	}
+	fs::remove_all(folder, ec);
 }

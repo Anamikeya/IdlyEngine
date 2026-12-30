@@ -1,0 +1,30 @@
+Tests/RealInput/milestone14_interactions.ps1, real mouse, 2026-12-30, windows-msvc-release, Ryzen 7 5800X, RTX 3080.
+
+First run. The last check failed by the script's fault: the scene was not saved, so the editor asked about it (unsaved_prompt=1) and waited for an answer.
+PASS   The chair is a plain model, and the panel offers what it can become  [interactions_panel 1, object -, primary_name Chair]
+PASS   Something to Sit On makes it one, in one step, with nothing to mend  [object Chair, object_points 5, object_problems 0, undo_step Make|Interactive]
+PASS   The preview shows the character seated, without Play  [preview sit, preview_phase stays, state editing]
+PASS   A drag of the point changes its line alone, in one step  [point seat at -0.005 0 0.361 yaw 0  # where the feet are of who sits on it]
+PASS   Its comment is still there, and it is on the floor  [point seat at -0.005 0 0.361 yaw 0  # where the feet are of who sits on it]
+PASS   The preview goes on where it was, with the point elsewhere  [preview sit, preview_phase stays]
+PASS   Undo puts the file back to the letter  [undo_step Make|Interactive]
+PASS   Redo moves it again  [undo_step Move|Point|seat|of|chair_1]
+PASS   Close Preview shows the scene as it is  [preview -]
+PASS   Place Object puts a thing in the scene, selected, in one step  [object Lamp, undo_step Place|Lamp]
+PASS   The game starts and stops with it  [state editing]
+FAIL   The editor closes cleanly  [exit code ]
+
+Second run. The script now saves the scene before it closes the editor, and checks the saved file.
+PASS   The chair is a plain model, and the panel offers what it can become  [interactions_panel 1, object -, primary_name Chair]
+PASS   Something to Sit On makes it one, in one step, with nothing to mend  [object Chair, object_points 5, object_problems 0, undo_step Make|Interactive]
+PASS   The preview shows the character seated, without Play  [preview sit, preview_phase stays, state editing]
+PASS   A drag of the point changes its line alone, in one step  [point seat at -0.005 0 0.361 yaw 0  # where the feet are of who sits on it]
+PASS   Its comment is still there, and it is on the floor  [point seat at -0.005 0 0.361 yaw 0  # where the feet are of who sits on it]
+PASS   The preview goes on where it was, with the point elsewhere  [preview sit, preview_phase stays]
+PASS   Undo puts the file back to the letter  [undo_step Make|Interactive]
+PASS   Redo moves it again  [undo_step Move|Point|seat|of|chair_1]
+PASS   Close Preview shows the scene as it is  [preview -]
+PASS   Place Object puts a thing in the scene, selected, in one step  [object Lamp, undo_step Place|Lamp]
+PASS   The game starts and stops with it  [state editing]
+PASS   Save writes the scene, with the chair as an object  [dirty 0]
+PASS   The editor closes cleanly  [exit code 0]

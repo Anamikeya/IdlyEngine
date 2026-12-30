@@ -1,6 +1,7 @@
 #include <engine/player/run_logs.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -80,6 +81,71 @@ void write_bodies(std::ostream &out, const Scene &scene) {
     out << '\n';
 }
 
+namespace {
+std::string mib(std::size_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.1f", double(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+} // namespace
+
+MemoryCount count_memory(const renderer::RendererStats &gpu, std::span<const renderer::AssetBytes> largest, const runtime::GameContent &content) {
+    MemoryCount count{gpu, content.held_bytes(), {}};
+    for (const auto &asset : largest) count.largest.emplace_back(content.asset_path(asset.id), asset.bytes);
+    return count;
+}
+
+std::string memory_text(const MemoryCount &m) {
+    return "GPU " + mib(m.gpu.gpu_bytes()) + " MiB: textures " + mib(m.gpu.texture_bytes) + ", meshes " + mib(m.gpu.mesh_bytes) + ", targets " + mib(m.gpu.target_bytes) + ", other " +
+           mib(m.gpu.other_bytes) + "; decoded assets " + mib(m.assets.total()) + " MiB";
+}
+
+std::string largest_text(const MemoryCount &m) {
+    std::string text;
+    for (const auto &[path, bytes] : m.largest) text += (text.empty() ? "largest: " : ", ") + mib(bytes) + " MiB " + path;
+    return text;
+}
+
+std::string interactions_text(const runtime::SimulationTiming &now, const runtime::SimulationTiming &before) {
+    const auto took = now.since(before);
+    if (!took.ticks || took.interactions.count() <= 0) return {};
+    const auto ms = [](std::chrono::nanoseconds t) { return std::chrono::duration<double, std::milli>(t).count(); };
+    char line[224];
+    std::snprintf(line, sizeof line, "interactions: %.3f ms a tick, their clips and hands %.3f; %llu of %llu ticks over 1 ms; the longest since the start %.2f and %.2f ms",
+                  ms(took.interactions) / double(took.ticks), ms(took.interaction_figures) / double(took.ticks), static_cast<unsigned long long>(took.interactions_over_phone),
+                  static_cast<unsigned long long>(took.ticks), ms(now.interactions_max), ms(now.interaction_figures_max));
+    return line;
+}
+
+void write_memory(std::ostream &out, const MemoryCount &m, const renderer::TextureFormats &formats) {
+    out << "gpu_texture_bytes " << m.gpu.texture_bytes << "\ngpu_mesh_bytes " << m.gpu.mesh_bytes << "\ngpu_target_bytes " << m.gpu.target_bytes << "\ngpu_other_bytes " << m.gpu.other_bytes
+        << "\ndecoded_asset_bytes " << m.assets.total() << "\ntexture_formats " << renderer::describe(formats) << '\n';
+    for (const auto &[path, bytes] : m.largest) out << "largest_asset " << bytes << ' ' << path << '\n';
+}
+
+void LoadingLog::drawn(bool loading, std::chrono::steady_clock::time_point now) {
+    const bool first = last_ == std::chrono::steady_clock::time_point{};
+    if (first ? !loading : complete()) return; // Loaded at once, or all counted.
+    if (first) first_ = ms(now);
+    else stood_.push_back(std::chrono::duration<float, std::milli>(now - last_).count());
+    if (!loading && ++after_ == 1) game_ = ms(now);
+    last_ = now;
+}
+std::size_t LoadingLog::over(float limit) const { return std::size_t(std::ranges::count_if(stood_, [&](float ms) { return ms > limit; })); }
+double LoadingLog::longest_ms() const { return stood_.empty() ? 0.0 : double(*std::ranges::max_element(stood_)); }
+std::string LoadingLog::text() const {
+    const auto whole = [](double ms) { return std::to_string(std::llround(ms)) + " ms"; };
+    return "First picture after " + whole(first_) + "; the game's after " + whole(game_) + "; " + std::to_string(stood_.size() + 1 - after_) + " pictures while loading, the longest " +
+           whole(longest_ms()) + ", " + std::to_string(over(100)) + " over 100 ms, " + std::to_string(over(500)) + " over 500 ms";
+}
+void LoadingLog::write(std::ostream &out) const {
+    if (stood_.empty()) return;
+    out << "loading_first_picture_ms " << first_ << "\nloading_game_picture_ms " << game_ << "\nloading_pictures " << stood_.size() + 1 - after_ << "\nloading_longest_ms " << longest_ms()
+        << "\nloading_over_100ms " << over(100) << "\nloading_over_500ms " << over(500) << "\nloading_picture_ms";
+    for (const float ms : stood_) out << ' ' << ms;
+    out << '\n';
+}
+
 void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds scripts,
                               std::chrono::nanoseconds build, const renderer::RendererStats &stats, int body_count, std::size_t animators) {
     ++loops;
@@ -130,6 +196,11 @@ void PerformanceLog::rendered(bool drawn, std::chrono::nanoseconds took, std::ch
     last = stats; bodies = body_count;
 }
 
+void PerformanceLog::loading(std::chrono::nanoseconds took, std::chrono::nanoseconds update, std::chrono::nanoseconds build) {
+    if (!frames && !play_start) began = std::chrono::steady_clock::now();
+    else rendered(false, took, update, {}, build, {}, 0, 0);
+}
+
 bool PerformanceLog::write(const std::filesystem::path &path, const runtime::SimulationTiming &timing, std::size_t script_instances, const runtime::FrameTiming *built) {
     std::ofstream out(path);
     if (!out) return false;
@@ -168,6 +239,9 @@ bool PerformanceLog::write(const std::filesystem::path &path, const runtime::Sim
         << "\nscript_frame_ms_mean " << script[0] << "\nscript_frame_ms_p99 " << script[1] << "\nscript_frame_ms_max " << script[2]
         << "\nanimation_tick_ms_mean " << per_tick(timing.animation) << "\nanimation_tick_ms_max " << ms(timing.animation_max)
         << "\nhorde_step_ms_mean " << per_tick(timing.horde) << "\nhorde_step_ms_max " << ms(timing.horde_max)
+        << "\ninteractions_ms_mean " << per_tick(timing.interactions) << "\ninteractions_ms_max " << ms(timing.interactions_max)
+        << "\ninteraction_figures_ms_mean " << per_tick(timing.interaction_figures) << "\ninteraction_figures_ms_max " << ms(timing.interaction_figures_max)
+        << "\ninteraction_ticks_over_200us " << timing.interactions_over_pc << "\ninteraction_ticks_over_1000us " << timing.interactions_over_phone
         << "\nhorde_navigation_ms_mean " << per_tick(timing.horde_navigation) << "\nhorde_navigation_ms_max " << ms(timing.horde_navigation_max)
         << "\nparticle_update_ms_mean " << (timing.effect_updates ? ms(timing.effects) / double(timing.effect_updates) : 0.0) << "\nparticle_update_ms_max " << ms(timing.effects_max)
         << "\nparticles_drawn_mean " << (frames ? particles_total / double(frames) : 0.0) << "\nparticles_drawn_peak " << particles_peak

@@ -84,6 +84,22 @@ std::string write_phone_graphics(const ProjectPhoneGraphics &p) {
     return out;
 }
 
+Result<std::vector<std::uint64_t>> parse_timed_ticks(std::string_view text) {
+    std::vector<std::uint64_t> ticks;
+    const char *at = text.data(), *const end = at + text.size();
+    for (;;) {
+        std::uint64_t tick = 0;
+        const auto read = std::from_chars(at, end, tick);
+        if (read.ec != std::errc{} || tick == 0 || tick > 10'000'000 || (!ticks.empty() && tick <= ticks.back()) || ticks.size() == max_timed_pictures ||
+            (read.ptr != end && *read.ptr != ','))
+            return fail(ErrorCode::InvalidArgument, "the ticks of the frames to time are whole numbers with commas between them, each above the one before, at most " +
+                                                        std::to_string(max_timed_pictures) + ", such as 300,1500,2700");
+        ticks.push_back(tick);
+        if (read.ptr == end) return ticks;
+        at = read.ptr + 1;
+    }
+}
+
 PhoneGraphics phone_graphics(const ProjectPhoneGraphics &project, const std::function<std::string(const char *name)> &extra) {
     PhoneGraphics g;
     g.scale = project.scale.value_or(g.scale);
@@ -102,6 +118,9 @@ PhoneGraphics phone_graphics(const ProjectPhoneGraphics &project, const std::fun
     if (const auto v = extra("skinned"); !v.empty()) g.skinned = std::clamp(std::atoi(v.c_str()), 0, max_phone_skinned);
     g.autopilot = extra("autopilot") == "1";
     g.scene = extra("scene");
+    if (auto ticks = parse_timed_ticks(extra("time_pictures"))) g.time_pictures = std::move(ticks.value()); // Text that is none: nothing is timed.
+    g.resume = extra("resume") == "1";
+    g.fill_memory = std::clamp(std::atoi(extra("fill_memory").c_str()), 0, max_fill_memory);
     return g;
 }
 
@@ -112,6 +131,9 @@ std::string describe(const PhoneGraphics &g) {
     std::string text = line;
     if (g.skinned >= 0) text += ", at most " + std::to_string(g.skinned) + " agents skinned";
     if (!g.scene.empty()) text += ", scene " + g.scene;
+    for (std::size_t i = 0; i < g.time_pictures.size(); ++i) text += (i ? "," : ", pictures timed at ticks ") + std::to_string(g.time_pictures[i]);
+    if (g.resume) text += ", resumes by itself";
+    if (g.fill_memory) text += ", fills memory up to " + std::to_string(g.fill_memory) + " MiB";
     return text;
 }
 

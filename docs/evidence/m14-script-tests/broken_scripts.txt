@@ -1,0 +1,109 @@
+== Templates/ThirdPerson/Project as shipped: exit code 0
+passed  Tests/level.test  "The recorded walk reaches the goal and wins"  (764 ticks)
+passed  Tests/level.test  "Standing still, nothing happens"  (300 ticks)
+passed  Tests/level.test  "A jump goes up and lands on its feet"  (120 ticks)
+passed  Tests/level.test  "A roll carries the character and then ends"  (130 ticks)
+passed  Tests/level.test  "The step that is too high stops the character"  (240 ticks)
+5 tests: 5 passed, 0 failed
+
+== Samples/PhysicsShooter as shipped: exit code 0
+passed  Tests/scripts.test  "E at the button opens the gate, for 300 points"  (260 ticks)
+passed  Tests/scripts.test  "E out of reach does nothing"  (90 ticks)
+passed  Tests/scripts.test  "A closed gate stops the player and an open one does not"  (700 ticks)
+passed  Tests/scripts.test  "The ammunition is collected once and then gone"  (80 ticks)
+4 tests: 4 passed, 0 failed
+
+== Goal.lua: the goal looks 12 cm round itself, not 1.2 m: exit code 1
+FAILED  Tests/level.test  "The recorded walk reaches the goal and wins"
+    Tests/level.test:13: tick 800: expected game last_event is "Goal reached" at some tick from 600 to 800; it was ""
+    Tests/level.test:14: tick 900: expected game phase is won at some tick from 600 to 900; it was "playing"
+passed  Tests/level.test  "Standing still, nothing happens"  (300 ticks)
+passed  Tests/level.test  "A jump goes up and lands on its feet"  (120 ticks)
+passed  Tests/level.test  "A roll carries the character and then ends"  (130 ticks)
+passed  Tests/level.test  "The step that is too high stops the character"  (240 ticks)
+5 tests: 4 passed, 1 failed
+
+== Goal.lua: a misspelled function in the goal: exit code 1
+FAILED  Tests/level.test  "The recorded walk reaches the goal and wins"
+    Tests/level.test:8: tick 674: error in a script: /Game/Scripts/Goal:35: attempt to call a nil value (field 'anounce') (in late_tick of "Goal")
+    Tests/level.test:13: tick 800: expected game last_event is "Goal reached" at some tick from 600 to 800; it was ""
+    Tests/level.test:14: tick 900: expected game phase is won at some tick from 600 to 900; it was "playing"
+passed  Tests/level.test  "Standing still, nothing happens"  (300 ticks)
+passed  Tests/level.test  "A jump goes up and lands on its feet"  (120 ticks)
+passed  Tests/level.test  "A roll carries the character and then ends"  (130 ticks)
+passed  Tests/level.test  "The step that is too high stops the character"  (240 ticks)
+5 tests: 4 passed, 1 failed
+
+== CharacterAnimation.lua: the roll never ends: exit code 1
+passed  Tests/level.test  "The recorded walk reaches the goal and wins"  (764 ticks)
+passed  Tests/level.test  "Standing still, nothing happens"  (300 ticks)
+passed  Tests/level.test  "A jump goes up and lands on its feet"  (120 ticks)
+FAILED  Tests/level.test  "A roll carries the character and then ends"
+    Tests/level.test:32: tick 130: expected "Player" script rolling is no; it was yes
+passed  Tests/level.test  "The step that is too high stops the character"  (240 ticks)
+5 tests: 4 passed, 1 failed
+
+== CharacterAnimation.lua: the roll is not animated: exit code 1
+passed  Tests/level.test  "The recorded walk reaches the goal and wins"  (764 ticks)
+passed  Tests/level.test  "Standing still, nothing happens"  (300 ticks)
+passed  Tests/level.test  "A jump goes up and lands on its feet"  (120 ticks)
+FAILED  Tests/level.test  "A roll carries the character and then ends"
+    Tests/level.test:31: tick 32: expected "Player" animation state is roll; it was "move"
+passed  Tests/level.test  "The step that is too high stops the character"  (240 ticks)
+5 tests: 4 passed, 1 failed
+
+== Button.lua: the button does not call its target: exit code 1
+FAILED  Tests/scripts.test  "E at the button opens the gate, for 300 points"
+    Tests/scripts.test:16: tick 140: expected "Gate" script opened is yes; it was no
+    Tests/scripts.test:18: tick 270: expected "Gate" near 0 4.5 -4 within 0.01 m at some tick from 140 to 270; it was 3 m away, at 0 1.5 -4
+passed  Tests/scripts.test  "E out of reach does nothing"  (90 ticks)
+FAILED  Tests/scripts.test  "A closed gate stops the player and an open one does not"
+    Tests/scripts.test:35: tick 700: expected "Player" z below -5; it was -3.505
+passed  Tests/scripts.test  "The ammunition is collected once and then gone"  (80 ticks)
+4 tests: 2 passed, 2 failed
+
+== Button.lua: the button works from anywhere: exit code 1
+passed  Tests/scripts.test  "E at the button opens the gate, for 300 points"  (260 ticks)
+FAILED  Tests/scripts.test  "E out of reach does nothing"
+    Tests/scripts.test:23: tick 30: expected "Gate" script opened is no on every tick from 30 to 90; it was yes
+    Tests/scripts.test:24: tick 90: expected "Button" script presses is 0; it was 1
+FAILED  Tests/scripts.test  "A closed gate stops the player and an open one does not"
+    Tests/scripts.test:31: tick 300: expected "Gate" script opened is no; it was yes
+passed  Tests/scripts.test  "The ammunition is collected once and then gone"  (80 ticks)
+4 tests: 2 passed, 2 failed
+
+== Gate.lua: the gate opens half way: exit code 1
+FAILED  Tests/scripts.test  "E at the button opens the gate, for 300 points"
+    Tests/scripts.test:18: tick 270: expected "Gate" near 0 4.5 -4 within 0.01 m at some tick from 140 to 270; it was 1.5 m away, at 0 3 -4
+passed  Tests/scripts.test  "E out of reach does nothing"  (90 ticks)
+FAILED  Tests/scripts.test  "A closed gate stops the player and an open one does not"
+    Tests/scripts.test:35: tick 700: expected "Player" z below -5; it was -3.5094
+passed  Tests/scripts.test  "The ammunition is collected once and then gone"  (80 ticks)
+4 tests: 2 passed, 2 failed
+
+== Pickup.lua: the pickup stays: exit code 1
+passed  Tests/scripts.test  "E at the button opens the gate, for 300 points"  (260 ticks)
+passed  Tests/scripts.test  "E out of reach does nothing"  (90 ticks)
+passed  Tests/scripts.test  "A closed gate stops the player and an open one does not"  (700 ticks)
+FAILED  Tests/scripts.test  "The ammunition is collected once and then gone"
+    Tests/scripts.test:42: tick 70: expected "Ammo" is gone at some tick from 30 to 70; it was still there, at 0 0.9 8
+4 tests: 3 passed, 1 failed
+
+== Gate.lua: a syntax error: exit code 1
+FAILED  Tests/scripts.test  "E at the button opens the gate, for 300 points"
+    Tests/scripts.test:9: error in a script: /Game/Scripts/Gate:41: <name> or '...' expected near 'if'
+    Tests/scripts.test:13: tick 130: expected "Gate" script opened is no; its script was not running
+    Tests/scripts.test:16: tick 140: expected "Gate" script opened is yes; its script was not running
+    Tests/scripts.test:18: tick 270: expected "Gate" near 0 4.5 -4 within 0.01 m at some tick from 140 to 270; it was 3 m away, at 0 1.5 -4
+FAILED  Tests/scripts.test  "E out of reach does nothing"
+    Tests/scripts.test:20: error in a script: /Game/Scripts/Gate:41: <name> or '...' expected near 'if'
+    Tests/scripts.test:23: tick 30: expected "Gate" script opened is no on every tick from 30 to 90; its script was not running
+FAILED  Tests/scripts.test  "A closed gate stops the player and an open one does not"
+    Tests/scripts.test:26: error in a script: /Game/Scripts/Gate:41: <name> or '...' expected near 'if'
+    Tests/scripts.test:31: tick 300: expected "Gate" script opened is no; its script was not running
+    Tests/scripts.test:35: tick 700: expected "Player" z below -5; it was -3.505
+FAILED  Tests/scripts.test  "The ammunition is collected once and then gone"
+    Tests/scripts.test:37: error in a script: /Game/Scripts/Gate:41: <name> or '...' expected near 'if'
+4 tests: 0 passed, 4 failed
+
+every change was noticed

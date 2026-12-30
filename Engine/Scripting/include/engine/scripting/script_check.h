@@ -45,7 +45,7 @@ inline constexpr const char* finding_codes[] = {
 	"param-type-mismatch",  // Also a fraction where a whole number is needed.
 	"method-call",          // `.` written for `:`, or the reverse.
 	"near-callback",        // A function whose name is nearly one the engine calls.
-	"unknown-name",         // A script, asset, scene, action or axis the project does not have.
+	"unknown-name",         // A script, asset, scene, input action or axis, or a name of an interactive object, that the project does not have.
 	"unset-field",          // A hint: a field of self that is read and never set.
 };
 
@@ -61,6 +61,11 @@ struct ProjectNames {
 	NameList scenes;  // engine.game.load_scene
 	NameList actions; // engine.input.held, down and pressed: the fixed ones too
 	NameList axes;    // engine.input.axis: the fixed ones too
+	// Of interactive objects (Milestone 14): which object a call is about is not known, so each is any name a file or a scene has.
+	NameList object_keys;    // engine.interact.find
+	NameList object_actions; // engine.interact.use and can
+	NameList object_states;  // Entity:object_state and set_object_state
+	NameList object_values;  // The values of those states
 };
 
 struct Checked {

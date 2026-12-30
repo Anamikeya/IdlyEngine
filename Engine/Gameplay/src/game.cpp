@@ -37,6 +37,10 @@ const BehaviorComponent* find_behavior(const EntityRecord& record, const char* t
 	return nullptr;
 }
 
+Vec3 widen(const PVec3& v) { return {double(v.x), double(v.y), double(v.z)}; }
+double distance(const PVec3& a, const PVec3& b) { return std::hypot(double(b.x) - double(a.x), double(b.y) - double(a.y), double(b.z) - double(a.z)); }
+bool finite(const PVec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
 Quaternion yaw_pitch(double yaw, double pitch)
 {
 	// Yaw around +Y, then pitch around the turned +X.
@@ -303,6 +307,7 @@ struct Game::Impl {
 	std::vector<std::string> issues;
 	std::vector<commands::Command> batch;
 	std::set<EntityId> removing;
+	std::function<void(EntityId)> on_removal;
 	// Hordes (Milestone 9).
 	std::unique_ptr<horde::HordeWorld> horde;
 	std::vector<EntityId> horde_spawner_entities;
@@ -318,6 +323,26 @@ struct Game::Impl {
 		bool jump = false;         // From a script, for the next tick only.
 	};
 	std::map<EntityId, Character> characters;
+	// Held and guided characters (Milestone 14), by entity; the player's among them. A free one is not here.
+	struct Hold {
+		CharacterControl control = CharacterControl::Free;
+		// Guided: where its body's origin goes, the nearest it has been, and the ticks since then and in all.
+		PVec3 to;
+		double nearest = 0;
+		int stuck = 0, walked = 0;
+		double most_seconds = guide_most_seconds;
+		// Held: where it is and where it is sent.
+		PVec3 position;
+		double facing = 0, to_facing = 0;
+		double speed = held_step_speed, turn_rate = 0;
+		std::optional<CharacterView> view;
+		double left = 0;
+		bool arrived = false;
+	};
+	std::map<EntityId, Hold> holds;
+	std::set<EntityId> blocked; // Whose last walk ended short of its point.
+	// Where the first-person eye is under the player, while held and on its way back; none: the camera's own place.
+	std::optional<Vec3> eye;
 	EntityId view_camera = 0;   // The primary camera: input moves characters relative to its facing.
 	InputFrame character_input; // The tick's input, kept from pre_physics for move_characters.
 	bool timed = true;          // False for a game of characters alone: no time limit.
@@ -691,7 +716,7 @@ struct Game::Impl {
 
 	// A kinematic player (Milestone 11): its CharacterMover, ticked here where a dynamic player gets its velocity, so it
 	// moves before the weapon fires and the scripts run, as before. Its body keeps its authored rotation.
-	void move_kinematic_player(const PlayerController& controller)
+	void move_kinematic_player(const PlayerController& controller, const Hold* guided = nullptr)
 	{
 		const auto record = scene.inspect(player);
 		if (!record) {
@@ -710,8 +735,14 @@ struct Game::Impl {
 			fall_notice = "You fell out of the arena and were returned to the start";
 			return;
 		}
-		const auto [wanted_x, wanted_z] = wanted_velocity(controller);
-		const bool jump = state().phase == GamePhase::Playing && input.was_pressed(Action::Jump);
+		auto [wanted_x, wanted_z] = wanted_velocity(controller);
+		bool jump = state().phase == GamePhase::Playing && input.was_pressed(Action::Jump);
+		if (guided) {
+			const PVec3 wish = guided_wish(*guided, t.position, mover.settings());
+			wanted_x = double(wish.x);
+			wanted_z = double(wish.z);
+			jump = false;
+		}
 		mover.tick(physics, player, {float(t.position.x), float(t.position.y), float(t.position.z)}, {float(wanted_x), 0, float(wanted_z)}, jump, dt);
 		const auto& now = mover.state();
 		grounded = now.grounded;
@@ -727,6 +758,9 @@ struct Game::Impl {
 	{
 		const auto* controller = native(player).try_get<PlayerController>();
 		if (controller && player_mover) {
+			if (holds.contains(player)) {
+				return; // Held or guided it moves with the characters, after the scripts (move_characters).
+			}
 			move_kinematic_player(*controller);
 			return;
 		}
@@ -768,6 +802,248 @@ struct Game::Impl {
 		physics.set_linear_velocity(player, velocity);
 	}
 
+	// ---- Held and guided characters (Milestone 14) ----
+
+	CharacterMover* mover_of(EntityId id)
+	{
+		if (id == player && player_mover) {
+			return &*player_mover;
+		}
+		const auto found = characters.find(id);
+		return found == characters.end() ? nullptr : &found->second.mover;
+	}
+	const CharacterMover* mover_of(EntityId id) const { return const_cast<Impl*>(this)->mover_of(id); }
+
+	// A character that can be held, or why it cannot.
+	Result<CharacterMover*> holdable(EntityId id)
+	{
+		const auto record = id && alive(id) ? scene.inspect(id) : std::nullopt;
+		if (!record) {
+			return fail(ErrorCode::NotFound, "Entity " + std::to_string(id) + " is not in the scene");
+		}
+		if (auto* mover = mover_of(id)) {
+			if (record->parent != 0) {
+				return fail(ErrorCode::InvalidState, "'" + record->name + "' has a parent, so it cannot be moved as a character");
+			}
+			if (!physics.character_capsule(id)) {
+				return fail(ErrorCode::InvalidState, "'" + record->name + "' has no body with a capsule collider");
+			}
+			return mover;
+		}
+		if (id == player) {
+			return fail(ErrorCode::InvalidArgument, "Player '" + record->name + "' is on a dynamic body and cannot be held or guided: give it a kinematic body");
+		}
+		return fail(ErrorCode::InvalidArgument, "'" + record->name + "' is no character: give it a character_mover behavior");
+	}
+
+	// From a body's origin to the lowest point of its capsule.
+	double feet_below(EntityId id) const
+	{
+		const auto capsule = physics.character_capsule(id);
+		return capsule ? double(std::min(capsule->a.y, capsule->b.y)) - double(capsule->radius) : 0;
+	}
+	PVec3 origin_at(EntityId id, PVec3 feet) const { return {feet.x, float(double(feet.y) - feet_below(id)), feet.z}; }
+
+	// Where a character faces: a held player is turned by its hold, a free one faces where it looks.
+	double facing_of(EntityId id) const
+	{
+		if (const auto hold = holds.find(id); hold != holds.end() && hold->second.control == CharacterControl::Held) {
+			return hold->second.facing;
+		}
+		return id == player ? facing_of_view(yaw) : mover_of(id)->state().yaw;
+	}
+
+	PVec3 guided_wish(const Hold& hold, const Vec3& from, const CharacterSettings& settings) const
+	{
+		const double x = double(hold.to.x) - from.x, z = double(hold.to.z) - from.z, left = std::hypot(x, z);
+		if (!(left > 1e-6)) {
+			return {};
+		}
+		const double speed = approach_speed(left, settings.speed, settings.acceleration, dt);
+		return {float(x / left * speed), 0, float(z / left * speed)};
+	}
+
+	// After a guided character's tick: there, or no nearer for too long. False when its walk is over.
+	bool still_guided(EntityId id, Hold& hold, const CharacterMover& mover)
+	{
+		const Vec3 p = widen(mover.state().position), to = widen(hold.to);
+		hold.left = std::hypot(to.x - p.x, to.z - p.z);
+		const double level = std::max(mover.settings().step_height, 0.1);
+		hold.arrived = hold.left <= guide_reach && std::abs(to.y - p.y) <= level;
+		if (hold.arrived) {
+			hold.stuck = hold.walked = 0;
+			hold.nearest = hold.left;
+			return true;
+		}
+		// Creeping along a wall is not getting nearer. Each tick counts by itself: added up, any creep would do.
+		const double least = std::min(guide_least_speed, mover.settings().speed / 2) * dt;
+		hold.stuck = hold.nearest - hold.left > least ? 0 : hold.stuck + 1;
+		hold.nearest = std::min(hold.nearest, hold.left);
+		++hold.walked;
+		if (double(hold.stuck) * dt < guide_stuck_seconds - dt / 2 && double(hold.walked) * dt < hold.most_seconds - dt / 2) {
+			return true;
+		}
+		blocked.insert(id);
+		return false;
+	}
+
+	void move_held(EntityId id, Hold& hold, CharacterMover& mover, const Transform& t)
+	{
+		const HeldPose next = step_held(hold.position, hold.facing, hold.to, hold.to_facing, hold.speed, hold.turn_rate, dt);
+		const PVec3 gone{next.position.x - hold.position.x, next.position.y - hold.position.y, next.position.z - hold.position.z};
+		const double turned = std::remainder(next.facing - hold.facing, 2 * std::numbers::pi);
+		hold.position = next.position;
+		hold.facing = next.facing;
+		hold.arrived = next.arrived;
+		hold.left = distance(next.position, hold.to);
+		// Sent far at once it is put there, not swept there at a speed that would throw things or make a graph run.
+		const bool put = std::hypot(gone.x, gone.y, gone.z) > 0.5f;
+		const float rate = put ? 0.0f : float(1 / dt);
+		mover.hold(next.position, {gone.x * rate, gone.y * rate, gone.z * rate}, next.facing);
+		if (put) {
+			physics.place(id);
+		}
+		Transform moved = t;
+		moved.position = {double(next.position.x), double(next.position.y), double(next.position.z)};
+		if (id == player) {
+			grounded = true;
+			turn_held_view(hold, turned);
+		} else {
+			moved.rotation = {0, std::sin(next.facing / 2), 0, std::cos(next.facing / 2)};
+		}
+		if (moved.position != t.position || moved.rotation != t.rotation) {
+			batch.push_back(commands::SetTransform{id, moved});
+		}
+	}
+
+	// The held player's view turns as it is turned, and glides back within a cone that has become narrower.
+	void turn_held_view(const Hold& hold, double turned)
+	{
+		const double was_yaw = yaw, was_pitch = pitch, most = radians(held_view_turn_degrees) * dt;
+		if (turned != 0) {
+			yaw = std::remainder(yaw + turned, 2 * std::numbers::pi);
+		}
+		if (hold.view) {
+			const double side = std::remainder(yaw - view_of_facing(hold.facing), 2 * std::numbers::pi);
+			const double limit = radians(std::clamp(hold.view->yaw_limit, 0.0, 180.0));
+			if (std::abs(side) > limit) {
+				yaw = std::remainder(yaw - std::copysign(std::min(std::abs(side) - limit, most), side), 2 * std::numbers::pi);
+			}
+			const auto [low, high] = pitch_limits(*hold.view);
+			pitch += std::clamp(std::clamp(pitch, low, high) - pitch, -most, most);
+		}
+		if (yaw != was_yaw || pitch != was_pitch) {
+			view_moved = true;
+		}
+	}
+
+	static double radians(double degrees) { return degrees * std::numbers::pi / 180; }
+	static constexpr double look_limit = std::numbers::pi / 2 - 0.02;
+	static std::pair<double, double> pitch_limits(const CharacterView& view)
+	{
+		const double low = std::clamp(radians(view.pitch_min), -look_limit, look_limit);
+		return {low, std::clamp(radians(view.pitch_max), low, look_limit)};
+	}
+
+	// A look while held: as far as the cone lets it, and from outside the cone only inwards.
+	void look_held(const CharacterView& view, double by_yaw, double by_pitch)
+	{
+		const double base = facing_of(player), limit = radians(std::clamp(view.yaw_limit, 0.0, 180.0));
+		const auto [low, high] = pitch_limits(view);
+		pitch = std::clamp(pitch + by_pitch, std::min(pitch, low), std::max(pitch, high));
+		if (limit >= std::numbers::pi) {
+			yaw = std::remainder(yaw + by_yaw, 2 * std::numbers::pi);
+			return;
+		}
+		const double side = std::remainder(yaw - view_of_facing(base), 2 * std::numbers::pi);
+		const double now = std::clamp(side + by_yaw, std::min(side, -limit), std::max(side, limit));
+		yaw = std::remainder(view_of_facing(base) + now, 2 * std::numbers::pi);
+	}
+
+	bool view_moved = false; // The tick turned the held player's view or moved its eye.
+
+	// The first-person eye, gliding to where the held player sees from and back to its own place; then the camera.
+	void place_eye()
+	{
+		if (!camera || !alive(camera) || !alive(player)) {
+			return;
+		}
+		const auto hold = holds.find(player);
+		const CharacterView* view = hold != holds.end() && hold->second.view ? &*hold->second.view : nullptr;
+		const bool lowered = view && (view->eye || view->height);
+		if (lowered || eye) {
+			Vec3 wanted = camera_rest.position;
+			if (const auto record = lowered ? scene.inspect(player) : std::nullopt) {
+				// Into the player's own space: its position is this tick's, still on its way to the scene.
+				const Vec3 at = widen(hold->second.position);
+				const auto& q = record->transform.rotation;
+				const auto& s = record->transform.scale;
+				const auto turn_back = [&](Vec3 v) {
+					const Vec3 u{-q.x, -q.y, -q.z};
+					const Vec3 c{u.y * v.z - u.z * v.y + q.w * v.x, u.z * v.x - u.x * v.z + q.w * v.y, u.x * v.y - u.y * v.x + q.w * v.z};
+					return Vec3{v.x + 2 * (u.y * c.z - u.z * c.y), v.y + 2 * (u.z * c.x - u.x * c.z), v.z + 2 * (u.x * c.y - u.y * c.x)};
+				};
+				if (view->eye) {
+					const Vec3 to = widen(*view->eye);
+					const Vec3 way = turn_back({to.x - at.x, to.y - at.y, to.z - at.z});
+					wanted = {way.x / s.x, way.y / s.y, way.z / s.z};
+				} else {
+					wanted.y = (feet_below(player) + *view->height) / s.y;
+				}
+			}
+			const Vec3 from = eye.value_or(camera_rest.position);
+			const double share = 1 - std::exp(-eye_rate * dt);
+			Vec3 now{from.x + (wanted.x - from.x) * share, from.y + (wanted.y - from.y) * share, from.z + (wanted.z - from.z) * share};
+			if (std::hypot(wanted.x - now.x, wanted.y - now.y, wanted.z - now.z) < 5e-4) {
+				now = wanted;
+			}
+			view_moved = view_moved || now != from;
+			eye = now;
+			if (!lowered && now == camera_rest.position) {
+				eye.reset();
+			}
+		}
+		if (std::exchange(view_moved, false)) {
+			batch.push_back(commands::SetTransform{camera, view_transform()});
+			view_dirty = false;
+		}
+	}
+	static constexpr double eye_rate = 10; // 1/s: as the third-person camera follows.
+
+	Transform view_transform() const
+	{
+		Transform t = camera_rest;
+		if (eye) {
+			t.position = *eye;
+		}
+		t.rotation = yaw_pitch(yaw, pitch);
+		return t;
+	}
+
+	void forget_the_gone()
+	{
+		std::erase_if(holds, [&](const auto& entry) { return !alive(entry.first); });
+		std::erase_if(blocked, [&](EntityId id) { return !alive(id); });
+	}
+
+	// The held or guided player, here and not in pre_physics, so whoever holds it has had its say this tick.
+	void move_held_player()
+	{
+		if (const auto found = holds.find(player); player_mover && found != holds.end()) {
+			const auto* controller = native(player).try_get<PlayerController>();
+			const auto record = scene.inspect(player);
+			if (controller && record && found->second.control == CharacterControl::Held) {
+				move_held(player, found->second, *player_mover, record->transform);
+			} else if (controller && record) {
+				move_kinematic_player(*controller, &found->second);
+				if (!still_guided(player, found->second, *player_mover)) {
+					holds.erase(found);
+				}
+			}
+		}
+		place_eye();
+	}
+
 	// The third-person camera's tick: after physics, so it follows where the target went this tick.
 	void update_orbit()
 	{
@@ -788,6 +1064,12 @@ struct Game::Impl {
 			speed = std::hypot(double(at.x - orbit_last->x), double(at.z - orbit_last->z)) / dt;
 		}
 		orbit_last = at;
+		// A held target may be inside furniture, whatever its view; in a posture it is looked at from that posture's height
+		// (Milestone 14).
+		const auto hold = holds.find(orbit_target);
+		const bool is_held = hold != holds.end() && hold->second.control == CharacterControl::Held;
+		const bool lowered = is_held && hold->second.view && hold->second.view->height;
+		orbit->set_held(is_held, lowered ? std::optional(feet_below(orbit_target) + *hold->second.view->height) : std::nullopt);
 		orbit->tick(physics, orbit_target, {m[12], m[13], m[14]}, facing, speed, dt);
 		const auto& now = orbit->state();
 		Transform placed = record->transform;
@@ -801,6 +1083,8 @@ struct Game::Impl {
 
 	void move_characters()
 	{
+		forget_the_gone();
+		move_held_player();
 		// The move actions as the player's are, relative to where the view looks, flattened onto the ground.
 		const bool playing = state().phase == GamePhase::Playing;
 		const InputFrame& in = character_input;
@@ -843,10 +1127,19 @@ struct Game::Impl {
 				const double speed = in.is_held(Action::Sprint) ? s.sprint_speed : s.speed;
 				wish = {float((fx * forward - fz * right) * speed), 0, float((fz * forward + fx * right) * speed)};
 			}
-			const bool jump = c.jump || (from_input && in.was_pressed(Action::Jump));
+			bool jump = c.jump || (from_input && in.was_pressed(Action::Jump));
 			c.wish.reset();
 			c.jump = false;
 			const auto& t = record->transform;
+			const auto hold = holds.find(id);
+			if (hold != holds.end()) {
+				if (hold->second.control == CharacterControl::Held) {
+					move_held(id, hold->second, c.mover, t);
+					continue;
+				}
+				wish = guided_wish(hold->second, t.position, c.mover.settings());
+				jump = false;
+			}
 			c.mover.tick(physics, id, {float(t.position.x), float(t.position.y), float(t.position.z)}, wish, jump, dt);
 			const auto& now = c.mover.state();
 			Transform moved = t;
@@ -855,6 +1148,9 @@ struct Game::Impl {
 			// Standing still, nothing changes: no command, so the scene is not copied for it.
 			if (moved.position != t.position || moved.rotation != t.rotation) {
 				batch.push_back(commands::SetTransform{id, moved});
+			}
+			if (hold != holds.end() && !still_guided(id, hold->second, c.mover)) {
+				holds.erase(hold);
 			}
 		}
 		character_input.pressed = {};
@@ -1394,6 +1690,9 @@ struct Game::Impl {
 		if (state().phase != GamePhase::Playing) {
 			return;
 		}
+		if (holds.contains(player)) {
+			return; // Something else has the hands of a held or guided player (Milestone 14, slice 1c): no shot, no reload.
+		}
 		const bool can_reload = weapon->ammo < weapon->magazine_size && weapon->reserve != 0;
 		if (input.was_pressed(Action::Reload) && can_reload) {
 			weapon->reloading = weapon->reload_time;
@@ -1468,6 +1767,9 @@ struct Game::Impl {
 	void remove(EntityId id)
 	{
 		if (alive(id)) {
+			if (on_removal) {
+				on_removal(id);
+			}
 			removing.insert(id);
 			batch.push_back(commands::DeleteEntity{id});
 		}
@@ -1652,9 +1954,13 @@ void Game::look(double dx, double dy)
 	if (!controller) {
 		return;
 	}
-	const double limit = std::numbers::pi / 2 - 0.02;
-	g.yaw = std::remainder(g.yaw - dx * controller->look_sensitivity, 2 * std::numbers::pi);
-	g.pitch = std::clamp(g.pitch - dy * controller->look_sensitivity, -limit, limit);
+	if (const auto hold = g.holds.find(g.player); hold != g.holds.end() && hold->second.view) {
+		g.look_held(*hold->second.view, -dx * controller->look_sensitivity, -dy * controller->look_sensitivity);
+	} else {
+		const double limit = Impl::look_limit;
+		g.yaw = std::remainder(g.yaw - dx * controller->look_sensitivity, 2 * std::numbers::pi);
+		g.pitch = std::clamp(g.pitch - dy * controller->look_sensitivity, -limit, limit);
+	}
 	g.view_dirty = true;
 }
 
@@ -1665,10 +1971,16 @@ void Game::update_view()
 		return;
 	}
 	g.view_dirty = false;
-	Transform t = g.camera_rest;
-	t.rotation = yaw_pitch(g.yaw, g.pitch);
-	g.batch.push_back(commands::SetTransform{g.camera, t});
+	g.batch.push_back(commands::SetTransform{g.camera, g.view_transform()});
 	g.submit();
+}
+
+std::optional<Game::PlayerView> Game::player_view() const
+{
+	if (!impl_->player || !impl_->alive(impl_->player)) {
+		return std::nullopt;
+	}
+	return PlayerView{impl_->yaw, impl_->pitch};
 }
 
 void Game::start()
@@ -1981,6 +2293,161 @@ const CharacterState* Game::character(EntityId entity) const noexcept
 {
 	const auto found = impl_->characters.find(entity);
 	return found == impl_->characters.end() ? nullptr : &found->second.mover.state();
+}
+
+EntityId Game::controlled() const
+{
+	const auto& g = *impl_;
+	if (g.player && g.alive(g.player)) return g.player;
+	return g.orbit && g.alive(g.orbit_target) ? g.orbit_target : 0;
+}
+
+std::optional<CharacterStatus> Game::character_status(EntityId entity) const
+{
+	const auto& g = *impl_;
+	const auto* mover = entity && g.alive(entity) ? g.mover_of(entity) : nullptr;
+	const auto record = mover ? g.scene.inspect(entity) : std::nullopt;
+	if (!record) return std::nullopt;
+	CharacterStatus status;
+	PVec3 at{float(record->transform.position.x), float(record->transform.position.y), float(record->transform.position.z)};
+	if (const auto hold = g.holds.find(entity); hold != g.holds.end()) {
+		status.control = hold->second.control;
+		status.arrived = hold->second.arrived;
+		status.left = hold->second.left;
+		if (status.control == CharacterControl::Held) at = hold->second.position;
+	}
+	status.blocked = g.blocked.contains(entity);
+	status.speed = mover->settings().speed;
+	status.place = {{at.x, float(double(at.y) + g.feet_below(entity)), at.z}, g.facing_of(entity)};
+	return status;
+}
+
+bool Game::character_fits(EntityId entity, const CharacterPlace& place, std::span<const EntityId> beside) const
+{
+	const auto& g = *impl_;
+	return entity && g.alive(entity) && g.mover_of(entity) && std::isfinite(place.facing) &&
+		g.physics.character_fits(g.scene, entity, g.origin_at(entity, place.feet), beside);
+}
+
+void Game::on_removal(std::function<void(EntityId)> told) { impl_->on_removal = std::move(told); }
+std::vector<EntityId> Game::characters() const
+{
+	const auto& g = *impl_;
+	std::vector<EntityId> out;
+	for (const auto& [id, character] : g.characters) {
+		(void)character;
+		if (g.alive(id)) out.push_back(id);
+	}
+	if (g.player && g.player_mover && g.alive(g.player)) out.insert(std::ranges::lower_bound(out, g.player), g.player);
+	return out;
+}
+
+Result<void> Game::walk_character_to(EntityId entity, physics::Vec3 feet, double most_seconds)
+{
+	auto& g = *impl_;
+	const auto mover = g.holdable(entity);
+	if (!mover) return mover.error();
+	if (!finite(feet)) return fail(ErrorCode::InvalidArgument, "A point to walk to is three finite numbers");
+	if (!(most_seconds > 0) || !std::isfinite(most_seconds)) return fail(ErrorCode::InvalidArgument, "A walk is given a time above 0");
+	if (const auto hold = g.holds.find(entity); hold != g.holds.end() && hold->second.control == CharacterControl::Held)
+		return fail(ErrorCode::InvalidState, "The character is held: let it go before it walks");
+	const auto at = g.scene.inspect(entity)->transform.position;
+	Impl::Hold hold;
+	hold.control = CharacterControl::Guided;
+	hold.to = g.origin_at(entity, feet);
+	hold.most_seconds = most_seconds;
+	hold.left = hold.nearest = std::hypot(double(hold.to.x) - at.x, double(hold.to.z) - at.z);
+	g.holds.insert_or_assign(entity, std::move(hold));
+	g.blocked.erase(entity);
+	return {};
+}
+
+bool Game::stop_walking(EntityId entity)
+{
+	auto& g = *impl_;
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end() || hold->second.control != CharacterControl::Guided) return false;
+	g.holds.erase(hold);
+	return true;
+}
+
+Result<void> Game::hold_character(EntityId entity)
+{
+	auto& g = *impl_;
+	const auto mover = g.holdable(entity);
+	if (!mover) return mover.error();
+	if (const auto hold = g.holds.find(entity); hold != g.holds.end() && hold->second.control == CharacterControl::Held) return {};
+	const auto at = g.scene.inspect(entity)->transform.position;
+	Impl::Hold hold;
+	hold.control = CharacterControl::Held;
+	hold.position = hold.to = {float(at.x), float(at.y), float(at.z)};
+	hold.facing = hold.to_facing = g.facing_of(entity);
+	hold.arrived = true;
+	g.holds.insert_or_assign(entity, std::move(hold));
+	g.blocked.erase(entity);
+	return {};
+}
+
+Result<void> Game::step_character(EntityId entity, const CharacterPlace& to, double speed, std::optional<double> turn)
+{
+	auto& g = *impl_;
+	const auto mover = g.holdable(entity);
+	if (!mover) return mover.error();
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end() || hold->second.control != CharacterControl::Held) return fail(ErrorCode::InvalidState, "The character is not held");
+	const double degrees = turn.value_or(entity == g.player ? held_view_turn_degrees : held_turn_degrees);
+	if (!finite(to.feet) || !std::isfinite(to.facing) || !(speed >= 0) || !(degrees >= 0))
+		return fail(ErrorCode::InvalidArgument, "A place is finite numbers, and a character steps and turns at 0 or more");
+	auto& h = hold->second;
+	h.to = g.origin_at(entity, to.feet);
+	h.to_facing = to.facing;
+	h.speed = speed;
+	h.turn_rate = Impl::radians(degrees);
+	h.left = distance(h.position, h.to);
+	h.arrived = h.left == 0 && std::remainder(h.to_facing - h.facing, 2 * std::numbers::pi) == 0;
+	return {};
+}
+
+Result<void> Game::set_character_view(EntityId entity, const std::optional<CharacterView>& view)
+{
+	auto& g = *impl_;
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end() || hold->second.control != CharacterControl::Held) return fail(ErrorCode::InvalidState, "The character is not held");
+	if (view && ((view->height && !std::isfinite(*view->height)) || (view->eye && !finite(*view->eye)) || !(view->yaw_limit >= 0) ||
+			!(view->pitch_min <= view->pitch_max)))
+		return fail(ErrorCode::InvalidArgument, "A view's height, eye and limits are finite numbers, its lowest pitch not above its highest");
+	hold->second.view = view;
+	return {};
+}
+
+Result<void> Game::release_character(EntityId entity)
+{
+	auto& g = *impl_;
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end() || hold->second.control != CharacterControl::Held || !g.alive(entity))
+		return fail(ErrorCode::InvalidState, "The character is not held");
+	const PVec3 at = hold->second.position;
+	if (!g.physics.character_fits(g.scene, entity, at)) return fail(ErrorCode::Conflict, "The character has no room to be let go here");
+	// The mover starts from the scene, where a script may have put it since the last tick: back to where there is room.
+	Transform t = g.scene.inspect(entity)->transform;
+	if (PVec3{float(t.position.x), float(t.position.y), float(t.position.z)} != at) {
+		t.position = widen(at);
+		g.batch.push_back(commands::SetTransform{entity, t});
+		g.submit();
+	}
+	g.mover_of(entity)->let_go(g.physics, entity, at);
+	g.holds.erase(hold);
+	return {};
+}
+
+bool Game::drop_character(EntityId entity)
+{
+	auto& g = *impl_;
+	const auto hold = g.holds.find(entity);
+	if (hold == g.holds.end()) return false;
+	if (hold->second.control == CharacterControl::Held && g.alive(entity) && g.mover_of(entity)) g.mover_of(entity)->let_go(g.physics, entity, hold->second.position);
+	g.holds.erase(hold);
+	return true;
 }
 
 const std::vector<DamageEvent>& Game::damage_taken() const noexcept { return impl_->hurt; }

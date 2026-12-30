@@ -1,0 +1,18 @@
+Each line: what was broken and where, then the tests of animation_tests, and of runtime_tests a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick, that failed.
+The last one went unnoticed at first; the_reach_check_gives_the_plans_numbers_for_a_drawer then got its case of a grip at the shoulder.
+
+a mask that lets the legs through (Engine/Animation/src/animation.cpp): an_upper_body_action_leaves_the_legs_alone_and_leans_as_its_clip_does
+the upper body turned on the walking hips, not as in its clip (Engine/Animation/src/animation.cpp): an_upper_body_action_leaves_the_legs_alone_and_leans_as_its_clip_does
+a mirror that forgets the sides have other axes (Engine/Animation/src/character_rig.cpp): a_mirrored_pose_is_the_mirror_image_also_when_the_two_sides_have_other_axes
+the wrist on the grip, not the palm (Engine/Animation/src/animation.cpp): a_drawer_opened_by_either_hand_has_no_pop, a_hand_follows_a_grip_that_moves_and_a_body_that_moves_whatever_the_frames, a_palm_goes_onto_its_grip_at_every_height_and_the_check_says_where_it_cannot, a_reach_comes_and_goes_in_its_time_and_changes_grips_without_a_jump, both_hands_reach_over_a_seated_body, a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick
+one round of the solver instead of six (Engine/Animation/src/animation.cpp): a_palm_goes_onto_its_grip_at_every_height_and_the_check_says_where_it_cannot, a_reach_comes_and_goes_in_its_time_and_changes_grips_without_a_jump, a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick
+the elbow about the fixed rig axis only (Engine/Animation/src/animation.cpp): a_palm_goes_onto_its_grip_at_every_height_and_the_check_says_where_it_cannot, a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick
+a stopped clip that goes on (Engine/Animation/src/animation.cpp): a_drawer_opened_by_either_hand_has_no_pop, a_hand_follows_a_grip_that_moves_and_a_body_that_moves_whatever_the_frames, an_action_keeps_its_own_pace_is_heard_and_holds_loops_or_is_released
+a new clip that replaces the fading one at once (Engine/Animation/src/animation.cpp): actions_that_interrupt_each_other_do_not_pop
+the character placed by frames, not ticks (Engine/Runtime/src/play_session.cpp): a_reaching_hand_is_posed_from_where_its_character_is_in_the_tick
+a check that never finds a grip too near (Engine/Animation/src/character_rig.cpp): the_reach_check_gives_the_plans_numbers_for_a_drawer
+
+The review's cases, run on the code as it was before its fixes:
+a reach changed or let go before a pose had shown it (animation.cpp, reach and release_hand): a_reach_changed_again_in_its_own_tick_goes_on_from_where_the_hand_is, 15 checks failed, the hand moved 428.3 mm in a tick
+a clip stopped while it fades out by itself (animation.cpp, stop_action): an_action_stopped_while_it_fades_out_by_itself_comes_back_and_ends_softly_later
+an animator that does not play took actions that never began: an_animator_that_does_not_play_takes_no_action_and_a_paused_one_waits_with_it

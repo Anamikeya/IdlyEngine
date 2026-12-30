@@ -50,6 +50,7 @@ ThirdPersonCamera::ThirdPersonCamera(ThirdPersonSettings settings, double yaw, d
 	state_.arm = settings_.distance;
 	state_.free = settings_.distance;
 	state_.shoulder = settings_.shoulder;
+	state_.height = settings_.height;
 }
 
 void ThirdPersonCamera::look(double dx, double dy)
@@ -78,6 +79,12 @@ void ThirdPersonCamera::switch_shoulder() { state_.side = -state_.side; }
 
 void ThirdPersonCamera::set_distance(double distance) { settings_.distance = std::clamp(distance, 0.0, max_distance); }
 
+void ThirdPersonCamera::set_held(bool held, std::optional<double> height)
+{
+	held_ = held;
+	posture_height_ = held ? height : std::nullopt;
+}
+
 void ThirdPersonCamera::tick(const ScenePhysics& physics, EntityId target, Vec3 position, double facing, double speed, double dt)
 {
 	auto& s = state_;
@@ -91,6 +98,10 @@ void ThirdPersonCamera::tick(const ScenePhysics& physics, EntityId target, Vec3 
 		s.pivot = add(s.pivot, mul(sub(position, s.pivot), ease(c.follow_rate, dt)));
 		s.shoulder += (s.side * c.shoulder - s.shoulder) * ease(c.follow_rate, dt);
 	}
+	if (const double height = posture_height_.value_or(c.height); s.height != height) {
+		s.height += (height - s.height) * ease(c.follow_rate, dt);
+		if (std::abs(height - s.height) < 1e-4) s.height = height;
+	}
 	// Left alone while the target moves, it drifts round behind it: the target's +Z is where the camera's -Z should point.
 	s.idle += dt;
 	if (s.idle >= c.recenter_delay && speed > 0.5) {
@@ -100,12 +111,16 @@ void ThirdPersonCamera::tick(const ScenePhysics& physics, EntityId target, Vec3 
 	const double cy = std::cos(s.yaw), sy = std::sin(s.yaw), cp = std::cos(s.pitch), sp = std::sin(s.pitch);
 	const Vec3 forward{-sy * cp, sp, -cy * cp};
 	const Vec3 right{cy, 0, -sy};
-	// The arm starts at the focus, reached from inside the target (its capsule's middle) so it never starts in a wall.
+	// The arm starts at the focus, reached from inside the target (its capsule's middle, or its head while it is held) so
+	// it never starts in a wall.
 	Vec3 inside = position;
-	if (const auto capsule = physics.character_capsule(target)) {
+	const auto capsule = physics.character_capsule(target);
+	if (held_) {
+		inside = add(position, {0, capsule ? std::min(s.height, double(std::max(capsule->a.y, capsule->b.y))) : s.height, 0});
+	} else if (capsule) {
 		inside = add(position, {double(capsule->a.x + capsule->b.x) / 2, double(capsule->a.y + capsule->b.y) / 2, double(capsule->a.z + capsule->b.z) / 2});
 	}
-	const Vec3 wanted_focus = add(add(s.pivot, {0, c.height, 0}), mul(right, s.shoulder));
+	const Vec3 wanted_focus = add(add(s.pivot, {0, s.height, 0}), mul(right, s.shoulder));
 	const Vec3 to_focus = sub(wanted_focus, inside);
 	const double focus_way = length(to_focus);
 	s.focus = focus_way > 1e-6 ? add(inside, mul(to_focus, clear_distance(physics, target, inside, wanted_focus, c.radius) / focus_way)) : inside;

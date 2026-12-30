@@ -9,6 +9,7 @@
 #include <engine/editor/Feedback.hpp>
 #include <engine/remote/json.h>
 #include <engine/remote/tools.h>
+#include <engine/renderer/DesktopRenderer.hpp> // What it counts only: no Filament here.
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,13 @@
 #include <vector>
 
 namespace engine::editor {
+
+// What the viewport's renderer holds on the GPU (Milestone 14, slice 0), for editor_status.
+struct DrawnMemory {
+    renderer::RendererStats gpu;
+    std::vector<renderer::AssetBytes> largest;
+    renderer::TextureFormats formats;
+};
 
 // What the tools need from around the session.
 struct RemoteHost {
@@ -36,13 +44,22 @@ struct RemoteHost {
     virtual void log(Severity, std::string, LogLink = {}) {}
     // scene_open and scene_save opened or saved this file: the editor's Scene file field follows it.
     virtual void document_changed(const std::filesystem::path &) {}
+    // The script or graph whose text in the Script Editor is not saved yet; empty when there is none.
+    virtual std::string unsaved_script() const { return {}; }
+    // Nothing where there is no renderer (an editor with no window).
+    virtual std::optional<DrawnMemory> drawn_memory() const { return std::nullopt; }
     // log() was told of the latest script stop (EditorSession::script_stops), so nobody else has to.
     virtual void stop_logged() {}
     // The viewport as the last frame drew it, as a PNG at most `max_width` pixels wide. Fails where there is no viewport
-    // (an editor with no window).
-    virtual Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width) {
-        (void)max_width;
+    // (an editor with no window). With `ui`, what was drawn over it too, as the window has it: the game's HUD in Play.
+    virtual Result<std::vector<std::uint8_t>> capture_viewport(std::uint32_t max_width, bool ui) {
+        (void)max_width, (void)ui;
         return fail(ErrorCode::InvalidState, "This editor draws no viewport: it has no window");
+    }
+    // The scene as the session shows it now, from its camera, drawn for this alone: not what the last frame had.
+    virtual Result<std::vector<std::uint8_t>> capture_scene(std::uint32_t max_width) {
+        (void)max_width;
+        return fail(ErrorCode::InvalidState, "This editor draws no picture: it has no window");
     }
 };
 
@@ -68,6 +85,8 @@ public:
     // How long a change waits for a busy user, and the clock that measures it (tests set their own).
     std::chrono::milliseconds busy_wait{2000};
     std::function<Clock::time_point()> clock = [] { return Clock::now(); };
+    // How long tests_run goes on to a further test, and after how long it gives up one: the editor stands still meanwhile.
+    std::chrono::milliseconds tests_time{2000}, test_time{10000};
 
 private:
     remote::ToolResult dispatch(std::string_view name, const remote::Json &arguments);

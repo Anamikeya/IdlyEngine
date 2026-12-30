@@ -34,6 +34,19 @@ struct GraphParamValue {
 	double value = 0;
 };
 
+// What a character may do with a thing, or why not (Milestone 14, slice 4).
+struct InteractAnswer {
+	bool ok = true;
+	std::string reason; // "in_use", "unavailable"...: a word of a fixed list, empty when ok.
+	std::string text;   // Why, for whoever writes the script; empty when ok.
+};
+// What a character does now.
+struct InteractNow {
+	EntityId object = 0;
+	std::string action, step, posture; // "sit", "loop", "sitting".
+	bool leaving = false;              // It is on its way out of it.
+};
+
 class ScriptHost {
 public:
 	virtual ~ScriptHost() = default;
@@ -107,9 +120,29 @@ public:
 	// The targets still standing, ascending: not destroyed and not fallen into a ragdoll.
 	[[nodiscard]] virtual std::vector<EntityId> targets() const = 0;
 	[[nodiscard]] virtual EntityId player() const = 0;
+	// The entity the person plays (Milestone 14): the player, else what the third-person camera follows, else 0.
+	[[nodiscard]] virtual EntityId controlled() const = 0;
 	[[nodiscard]] virtual std::string phase() const = 0; // "ready", "playing", "paused", "won", "lost".
 	virtual void win() = 0;
 	virtual void lose() = 0;
+
+	// ---- Interactions (Milestone 14, slice 4): what characters do with the things that have an object file. A mistake throws and
+	// says what would work: an entity that is no character or no such thing, an action, state or value its file does not have.
+	// What is only not possible now is an answer. In a scene without such things target, held, current and find give nothing ----
+	[[nodiscard]] virtual InteractAnswer interact_can(EntityId actor, EntityId object, std::string_view action) = 0;
+	virtual InteractAnswer interact_use(EntityId actor, EntityId object, std::string_view action) = 0;
+	// Ends what the character does, body and hands; false when it did nothing.
+	virtual bool interact_cancel(EntityId actor) = 0;
+	// `channel`: "body" or "hands"; empty: what was begun last.
+	[[nodiscard]] virtual std::optional<InteractNow> interact_current(EntityId actor, std::string_view channel) = 0;
+	[[nodiscard]] virtual EntityId interact_target() const = 0; // What a press of the played character would be for; 0: nothing.
+	// `hand`: "left" or "right"; empty: what was taken last. 0: nothing.
+	[[nodiscard]] virtual EntityId interact_held(EntityId actor, std::string_view hand) = 0;
+	virtual void interact_suspend(std::string_view reason) = 0; // The played character's choice and its list, until resumed.
+	virtual void interact_resume(std::string_view reason) = 0;
+	[[nodiscard]] virtual EntityId interact_find(std::string_view key) = 0; // The thing with this key; 0 for none.
+	[[nodiscard]] virtual std::string object_state(EntityId entity, std::string_view name) = 0;
+	virtual void set_object_state(EntityId entity, std::string_view name, std::string_view value, bool at_once) = 0;
 
 	// ---- Hordes (Milestone 9): when the game has horde_spawner entities. Without a horde they throw ----
 	[[nodiscard]] virtual bool has_horde() const = 0;

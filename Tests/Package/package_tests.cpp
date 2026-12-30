@@ -513,3 +513,145 @@ ENGINE_TEST(an_animators_graph_is_cooked_into_the_pack_and_plays_from_it)
 	ENGINE_CHECK(has(broken.unused, "materials/test_m0.material"));
 	fs::remove_all(project);
 }
+
+// Milestone 14 slice 2a: an interactive object's file goes into the pack as it is, with the files it is based on and its
+// pages' pictures; what a scene says that does not fit its file or the entities there is a problem with where it is.
+ENGINE_TEST(an_interactive_objects_file_is_packed_with_what_it_uses)
+{
+	const auto project = copy_sample("object");
+	const auto assets_folder = project / "Assets";
+	fs::create_directories(assets_folder / "Objects");
+	const auto write = [&](const char* path, const std::string& text) { std::ofstream(assets_folder / path, std::ios::binary) << text; };
+	const std::string chest = "ENGINE_OBJECT 1\n# A lid.\nname \"Chest\"\nstate lid shut open\nstate lock free set\n"
+							  "part lid_part \"Lid\" model \"models/WaterBottle.glb\"\npage image \"textures/old.jpg\"\n";
+	write("Objects/chest.object", chest);
+	write("Objects/red.object", "ENGINE_OBJECT 1\nbased_on \"Objects/chest.object\"\nname \"Red chest\"\n");
+	fs::copy_file(assets_folder / "textures" / "floor_base.jpg", assets_folder / "textures" / "old.jpg");
+	const auto id_of = [&](const char* path) {
+		auto db = assets::AssetDatabase::open(assets_folder);
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto meta = db.value().find(std::string_view(path));
+		ENGINE_REQUIRE(meta.has_value());
+		return AssetRef{meta->id.value, meta->path};
+	};
+	const auto red = id_of("Objects/red.object");
+	{ // The picture has moved since: only a redirector finds it.
+		auto db = assets::AssetDatabase::open(assets_folder);
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto picture = db.value().find(std::string_view("textures/old.jpg"));
+		ENGINE_REQUIRE(picture.has_value() && static_cast<bool>(db.value().move(picture->id, "textures/page.jpg", true)));
+	}
+	const auto scene_file = project / "physics_shooter.scene";
+	const auto original = read_snapshot(scene_file);
+	auto snapshot = original;
+	const auto add = [&](const char* name, EntityId parent, std::optional<InteractComponent> interact) {
+		EntityRecord e;
+		e.id = snapshot.next_id++;
+		e.name = name;
+		e.parent = parent;
+		e.components.interact = std::move(interact);
+		snapshot.entities.push_back(e);
+		return e.id;
+	};
+	const auto one = add("Red chest", 0, InteractComponent{red, "chest", {{"lid", "open"}}, {}});
+	add("Lid", one, {});
+	const auto two = add("Second chest", 0, InteractComponent{red, "chest_2", {}, {{"lock", "chest", "lock"}}});
+	const auto hinge = add("Hinge", two, {});
+	add("Lid", hinge, {}); // Deeper is as good.
+	write_snapshot(scene_file, snapshot);
+	const auto plan = plan_cook(project, settings_of(project));
+	for (const auto& p : plan.problems) std::fprintf(stderr, "%s\n", p.text().c_str());
+	ENGINE_REQUIRE(plan.ok());
+	// Two actions on one key are told, and stop nothing; without things to use nobody is told (Milestone 14, slice 2d).
+	ENGINE_CHECK(plan.notes.empty());
+	{
+		auto settings = settings_of(project);
+		settings.input = gameplay::InputBindings::shooter_defaults();
+		for (auto& action : settings.input.actions) {
+			if (action.name == "Reload") action.bindings = settings.input.actions[*settings.input.action_index("Interact")].bindings;
+		}
+		const auto told = plan_cook(project, settings);
+		ENGINE_CHECK(told.ok() && !told.notes.empty() && contains(told.notes.front(), "so one press does both"));
+		write_snapshot(scene_file, original);
+		ENGINE_CHECK(plan_cook(project, settings).notes.empty());
+		write_snapshot(scene_file, snapshot);
+	}
+	for (const char* used : {"Objects/red.object", "Objects/chest.object", "textures/page.jpg"}) ENGINE_CHECK(has(plan.assets, used));
+	const auto* packed = file_in(plan, "Assets/Objects/chest.object");
+	ENGINE_REQUIRE(packed != nullptr);
+	auto expected = chest;
+	expected.replace(expected.find("old.jpg"), 7, "page.jpg");
+	ENGINE_CHECK_EQ(text_of(*packed), expected);
+	ENGINE_CHECK(has(plan.fixed, "Assets/Objects/chest.object: textures/old.jpg -> textures/page.jpg"));
+	// It plays from the pack: the files read there, and the scene keeps its record.
+	ENGINE_REQUIRE(static_cast<bool>(write_cooked_pack(plan, project / "object.pak")));
+	{
+		auto pack = assets::ContentPack::open(project / "object.pak");
+		ENGINE_REQUIRE(static_cast<bool>(pack));
+		const std::shared_ptr<const assets::ContentSource> source = pack.value();
+		auto db = assets::AssetDatabase::open(assets::sub_content(source, std::string(packed_assets_folder)));
+		ENGINE_REQUIRE(static_cast<bool>(db) && static_cast<bool>(db.value().scan()));
+		const auto loaded = db.value().load_object(assets::AssetId{red.id});
+		ENGINE_REQUIRE(static_cast<bool>(loaded));
+		ENGINE_CHECK_EQ(loaded.value().data->name, std::string("Red chest"));
+		ENGINE_CHECK_EQ(loaded.value().data->parts.size(), std::size_t{1});
+		const auto scene_bytes = source->read("physics_shooter.scene", 64 << 20);
+		ENGINE_REQUIRE(static_cast<bool>(scene_bytes));
+		std::istringstream text(std::string(scene_bytes.value().begin(), scene_bytes.value().end()));
+		const auto scene = read_scene(text);
+		ENGINE_REQUIRE(static_cast<bool>(scene));
+		ENGINE_CHECK(scene.value() == snapshot);
+	}
+
+	// One thing wrong at a time, each told with the entity.
+	const auto wrong = [&](const InteractComponent& interact, const std::string& words, bool lid = true) {
+		snapshot = original;
+		const auto id = add("Chest", 0, interact);
+		if (lid) add("Lid", id, {});
+		write_snapshot(scene_file, snapshot);
+		const auto refused = plan_cook(project, settings_of(project));
+		if (refused.problems.size() != 1 || !contains(refused.problems.front().message, words))
+			for (const auto& p : refused.problems) std::fprintf(stderr, "wanted '%s': %s\n", words.c_str(), p.text().c_str());
+		ENGINE_REQUIRE(refused.problems.size() == 1);
+		ENGINE_CHECK(contains(refused.problems.front().message, words));
+		ENGINE_CHECK_EQ(refused.problems.front().entity, id);
+		ENGINE_CHECK_EQ(refused.problems.front().component, std::string("Interactive Object"));
+	};
+	wrong({}, "it names no object file");
+	wrong({id_of("materials/test_m0.material"), "", {}, {}}, "object file 'materials/test_m0.material' is not an object file (.object)");
+	wrong({red, "", {}, {}}, "its part 'lid_part' is the child \"Lid\", and there is none of that name under it", false);
+	wrong({red, "", {{"door", "open"}}, {}}, "it starts with the state 'door', which its object file does not have");
+	wrong({red, "", {{"lid", "ajar"}}, {}}, "its state 'lid' starts as 'ajar'; the values are shut, open");
+	wrong({red, "", {}, {{"lock", "desk", "lock"}}}, "its state 'lock' follows 'lock' of 'desk', but no entity has that key");
+	wrong({red, "me", {}, {{"door", "me", "lid"}}}, "but its object file has no such state");
+	wrong({red, "me", {}, {{"lock", "me", "door"}}}, "which has no such state");
+	wrong({red, "me", {}, {{"lock", "me", "lid"}}}, "but the values differ: free, set here and shut, open there");
+	// A state that follows another and has a start value of its own.
+	snapshot = original;
+	add("Lid", add("Chest", 0, InteractComponent{red, "chest", {}, {}}), {});
+	const auto both = add("Second chest", 0, InteractComponent{red, "", {{"lock", "set"}}, {{"lock", "chest", "lock"}}});
+	add("Lid", both, {});
+	write_snapshot(scene_file, snapshot);
+	const auto twice = plan_cook(project, settings_of(project));
+	ENGINE_REQUIRE(twice.problems.size() == 1);
+	ENGINE_CHECK_EQ(twice.problems.front().entity, both);
+	ENGINE_CHECK(contains(twice.problems.front().message, "its state 'lock' follows 'lock' of 'chest' and also starts with a value of its own"));
+	// A page's picture that is not there, a base nobody can read, and a base that is not there.
+	snapshot = original;
+	add("Lid", add("Chest", 0, InteractComponent{red, "", {}, {}}), {});
+	write_snapshot(scene_file, snapshot);
+	const auto one_problem = [&](const std::string& file, const std::string& words) {
+		const auto refused = plan_cook(project, settings_of(project));
+		for (const auto& p : refused.problems) std::fprintf(stderr, "wanted '%s': %s\n", words.c_str(), p.text().c_str());
+		ENGINE_REQUIRE(refused.problems.size() == 1);
+		ENGINE_CHECK(contains(refused.problems.front().text(), file) && contains(refused.problems.front().message, words));
+	};
+	auto pictured = chest;
+	write("Objects/chest.object", pictured.replace(pictured.find("old.jpg"), 7, "gone.jpg"));
+	one_problem("Objects/chest.object", "its picture 'textures/gone.jpg' is not in the asset folder");
+	write("Objects/chest.object", "ENGINE_OBJECT 1\nname \"Chest\"\nstate lid shut\n");
+	one_problem("Objects/red.object", "line 3: state 'lid'");
+	fs::remove(assets_folder / "Objects/chest.object");
+	one_problem("Objects/red.object", "there is no file \"Objects/chest.object\" in the asset folder");
+	fs::remove_all(project);
+}

@@ -60,7 +60,7 @@ ScenePhysics::fixed_update()  the step
 animation, Game::hear(), ragdoll poses
 Game::post_physics()          the game's rules, damage, deaths
 ScriptWorld::post_physics()   on_hit, on_trigger_enter/_exit (both entities), on_damage, on_death, on_clip_event,
-                              then late_tick(dt); apply()
+                              on_interact and on_object_state (Milestone 14), then late_tick(dt); apply()
 the session carries out what scripts asked of clips, ragdolls and effects
 ```
 

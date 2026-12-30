@@ -59,7 +59,7 @@ inline constexpr std::size_t max_text_property_bytes = 4096;
 
 // The functions the engine calls on a script's instances, in the order a tick calls them.
 inline constexpr const char* callback_names[] = {"start", "tick", "late_tick", "on_hit", "on_trigger_enter",
-	"on_trigger_exit", "on_damage", "on_death", "on_clip_event", "on_stop"};
+	"on_trigger_exit", "on_damage", "on_death", "on_clip_event", "on_interact", "on_object_state", "on_stop"};
 
 // What a script declares.
 struct ScriptInfo {

@@ -94,14 +94,14 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `engine::ecs::World`, an owner-thread wrapper over flecs; `EntityRecord` components mirrored into flecs [M2, M3].
 - Components: mesh renderer, camera, light [M3]; rigid body and colliders [M3]; environment, behaviors, material
   slots [M4]; emitter, animator, attach to bone, ragdoll [M5]; script [M6]; animation graph on an animator [M11];
-  instance set [M12].
+  instance set [M12]; interactive object: an object file, a key unique in the scene, start states and links [M14].
 - Instance sets: an entity's mesh placed up to 65,536 times (200,000 a scene) without an entity each, addressed by index;
   copies and undo steps share the placements that did not change. Drawn instanced, and only what is in view or shadows it;
   edited in the viewport one placement at a time; they collide [M12].
 - Selection held as flecs tags `SelectedTag` and `PrimarySelectedTag`, never saved or undone [M5].
 - The `.scene` text format: version 1 [M2], 2-5 [M3], 6 [M4], 7 [M5], 8 [M6]; every older version still loads.
-  `ANIMGRAPH` records came in M11 and `INSTANCES` records in M12 without a version bump; scenes without a graph or an
-  instance set save byte-identical.
+  `ANIMGRAPH` records came in M11, `INSTANCES` records in M12 and `INTERACT` records in M14 without a version bump; scenes
+  without a graph, an instance set or an interactive object save byte-identical.
   Documented in `docs/architecture/006-scene-format.md`.
 - A scene of 20,000 entities opens in 185 to 215 ms and saves in 53 to 69 (medians; Ryzen 7 5800X), a third of the time before
   and less [M12].
@@ -119,6 +119,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `CreateEntities` (20 commands): many entities as one command, one commit and one undo step [M12].
 - `SetInstances`, `AddInstances`, `RemoveInstances` and `SetInstanceTransforms` (24 commands) edit instance sets in place; an
   undo step holds the blocks of at most 128 placements it changed, not the set [M12].
+- `SetInteract` (25 commands); a duplicated interactive object gets the next free key in the same step [M14].
 - `CommandBus::clear_history` [M11].
 - Entity ids are never reused; the next id only grows.
 
@@ -139,12 +140,17 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `lod.error` in a model's `.meta`; no vertex of the model strays further from a level than `lod.error` [M12].
 - `.animgraph` assets: parser, writer and checks (`Engine/Assets/src/animgraph.cpp`), errors naming their line,
   cooked into packs [M11].
+- `.object` assets: what a kind of thing is and what can be done with it; reader, writer and checks
+  (`Engine/Assets/src/object_file.cpp`), errors naming their line, `based_on` another file, cooked into packs with what they
+  use [M14].
 
 ### Animation and the animation graph (`Engine/Animation`)
 
 - ozz-animation 0.17 in the build [M5].
 - Animator component (clip, speed, loop, crossfades, a layered additive flinch), Attach To Bone, two-bone IK, clip
   events, Animation panel, bone overlay [M5].
+- An action layer over clips and graphs: whole body and upper body, mirrored clips, palms on grips that move, and a check
+  whether an arm reaches (`character_rig.h`); interactions use it [M14].
 - Ragdoll component (falls on death, on demand or never; swing, twist, joint friction) [M5].
 - `Entity:play(clip, blend, loop)` gained its loop argument [M10].
 - `.animgraph` graphs in `AnimationSystem`: a fade stack of up to three states with no pop on an interrupted fade,
@@ -193,7 +199,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `InputMap`, `Game` with player, weapon, health, targets, movers, impact damage, bonus zones, pickups, rules and a
   plain `HudState`, all driven by `BEHAVIOR` records [M4].
 - Enemies that patrol, flinch and fall as ragdolls [M5].
-- Interact action on E [M6].
+- Interact action on E [M6]; with interactive objects near, the engine chooses one, outlines it in the project's `highlight` colour and lists what can be
+  done with it and the way out, by keys or gamepad, on a phone by a button for each and a tap on the thing; the press is then not the scripts' ([PLAYER.md](PLAYER.md), "Using things") [M14].
 - Named input in `Game.project`: `input_action` and `input_axis` lines with key, mouse and pad bindings, dead zones,
   scale and inversion; projects without lines keep the shooter's fixed keys [M10].
 - Gamepads through GLFW; the last device touched drives [M10].
@@ -212,7 +219,12 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   limit and sliding, ground snap, jump with coyote time and buffer, air control, turning, pushing with a capped
   force, riding platforms and lifts [M10]. `teleport` and turn off [M11]. Slopes exactly at the limit walkable
   (limit taken 1e-5 lower) [M11].
-- Lua `engine.character` [M10].
+- Characters held and guided (`Game::hold_character`, `step_character`, `walk_character_to`, `release_character`), both
+  kinds alike, let go only where they fit (`ScenePhysics::character_fits`); a posture's height for both cameras, a cone
+  for the first-person look [M14].
+- Lua `engine.character` [M10], `engine.game.controlled()` [M14].
+- Interactive objects from scripts: `engine.interact` (`use`, `can`, `cancel`, `current`, `target`, `held`, `find`, `suspend`, `resume`), `Entity:object_state` and
+  `set_object_state`, and the callbacks `on_interact` and `on_object_state`; the checker knows keys, actions, states and values. How to make one from nothing: [INTERACTIONS.md](INTERACTIONS.md) [M14].
 - `ThirdPersonCamera` and the `third_person_camera` behavior: orbit with pitch limits, shoulder swap, smoothed
   pivot, sphere-swept spring arm, drift round behind [M10]. `set_angles`, `set_distance` (capped at 1000 m),
   `Game::set_third_person_target`, Lua `engine.camera` (14 functions, degrees) [M11].
@@ -254,6 +266,9 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - Script Editor beside the Asset Browser; Details fields for every script property type with defaults and reset;
   New Script, copy, paste and rename keeping links [M6].
 - Edit > Project Settings, File > Package Project, `--package` [M7].
+- Compressing textures when packing (`textures compressed`, `--textures astc|bc|none`, `texture.*` in a `.meta`): ASTC for phones, BC1, BC3
+  and BC5 for PCs, every mip made, the pictures inside models too, each packed once, with a cache. The player draws
+  them, reads them again after Android's Home, keeps none in main memory, and says when a pack is for the other kind of chip [M14].
 - Asset Browser > Scenes with open, set as start scene, duplicate, rename, delete to the Recycle Bin; Project
   Browser launcher with templates and recent projects; Window > Horde; `--run` [M9].
 - `--mcp`, `--mcp-dir`, `--hidden`, Edit > Allow MCP Control; Play start screen titled with the project name [M10].
@@ -285,6 +300,8 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 - `Game.project` gains `engine` and `template`; a project from a newer engine is refused [M9].
 - Headless player: `--headless` with `--scene`, `--ticks`, `--input`, `--state`, `--state-every`, `--capture`;
   deterministic JSON [M10]; touch and stick statements, animators in the JSON [M11].
+- Script tests: `--test` plays a project's `Tests/*.test` files (a scene, input, what must then be true) and says what
+  failed; `tests_run` over MCP ([SCRIPT_TESTS.md](SCRIPT_TESTS.md)) [M14].
 - Reference: [PLAYER.md](PLAYER.md).
 
 ### Networking and Dead Signal (`Engine/Networking`, `Games/DeadSignal`)
@@ -313,7 +330,7 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   without Gradle (`cmake/scripts/build_apk.ps1`), landscape only [M8].
 - `phone_host` settings: scene at 60% of the window, no MSAA, low shadows to 30 m [M8]; a game changes them with a
   `phone_graphics` line in `Game.project` [M13].
-- Android host on the game's own input map; `third_person_apk` [M11].
+- Android host on the game's own input map; `third_person_apk` [M11]; `room_apk` [M14].
 - `district_apk` packs generated districts of 2,000 to 20,000 pieces, for measuring (`tools/district/phone_district.py`);
   the intent extras `autopilot`, `scene` and `skinned`, and a logcat line every 10 s with where a frame's time went
   ([PLAYER.md](PLAYER.md)) [M12]. It starts with 6,000 pieces, 16 agents skinned, no shadows and half resolution: 32.2 to 32.6 fps in
@@ -324,11 +341,13 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
 
 ### Remote control for AI agents (`Engine/Remote`)
 
-- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 33 MCP tools with input schemas [M10; the two for instance sets M12].
+- JSON writer and strict reader, PNG encoding, JSON-RPC 2.0, a table of 41 MCP tools with input schemas [M10; the two for instance sets M12;
+  `script_profile`, `scripts_check` and the four `debug_*` M13; `tests_run` and `guide` M14].
 - `engine_mcp.exe` relay: stdio to the editor's named pipe `\\.\pipe\GameEngine.Editor.<pid>`, current user only,
   no remote clients, one client; discovery files in `%LOCALAPPDATA%\GameEngine\mcp` [M10].
-- Tools for the editor, scene, assets, scripts, Play and the view; each change one undo step `MCP: <what>`; changes
-  wait up to 2 s while the user is busy [M10].
+- `guide`: how to build with the engine, by topic, word, Lua function or tool, from text built in; no editor needed [M14].
+- Tools for the editor, scene, assets, scripts, Play and the view; each change to the scene or a material one undo step
+  `MCP: <what>`, files written none; changes wait up to 2 s while the user is busy [M10].
 - Graphs through `script_read`, `script_check` (with `missing_clips`), `script_write`, `asset_assign`; elevated
   editor message [M11].
 - Claude Code built a platform, ramp and door and won Third Person through MCP (M10 on 2026-12-14, again in M11).
@@ -341,7 +360,10 @@ The milestone in brackets is the one that added the feature. "UX" is the editor 
   `tools/generate_project.py`; CC0 textures, sky and Water Bottle [M4]; three enemies on the Quaternius mannequin,
   12 targets [M5]; scripted vault [M6]; stress scenes [M5, M6]; horde arena [M9]; kinematic player [M11].
 - `Templates/`: Blank, Physics Shooter, Horde [M9]; Third Person with its own level, scripts, `.mcp.json`,
-  `README.md` and recorded walk `Tests/walk_to_goal.txt` [M10], driven by `Animation/Character.animgraph` [M11].
+  `README.md` and recorded walk `Tests/walk_to_goal.txt` [M10], driven by `Animation/Character.animgraph` [M11];
+  Room, a house of one room of things to use, with 12 script tests [M14].
+- Every new project gets `AGENTS.md`, `CLAUDE.md`, `EngineApi/engine.lua`, `.luarc.json` and `.mcp.json` from
+  `Templates/Starter`, with the paths of the engine that made it; `project_template_tests` runs the guide's commands [M14].
 - `Games/DeadSignal` [M8].
 
 ### Testing and real input (`Tests/`)

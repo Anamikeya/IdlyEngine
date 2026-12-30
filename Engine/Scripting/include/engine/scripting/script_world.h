@@ -5,7 +5,8 @@
 //
 //   pre_physics()    start() for instances that have not started, then tick(dt)
 //   physics, animation, Game::post_physics()
-//   post_physics()   on_hit, on_trigger_enter and _exit, on_damage, on_death, on_clip_event, then late_tick(dt)
+//   post_physics()   on_hit, on_trigger_enter and _exit, on_damage, on_death, on_clip_event, on_interact and
+//                    on_object_state as they came, then late_tick(dt)
 //
 // What scripts change in the scene is gathered and applied at the end of each of the two, through the same command
 // bus as gameplay, so physics and the next frame see it, and Stop throws it away with the play session's copy of the
@@ -13,6 +14,7 @@
 
 #include <engine/commands/CommandBus.hpp>
 #include <engine/gameplay/game.h>
+#include <engine/gameplay/interaction_choice.h>
 #include <engine/physics/scene_physics.h>
 #include <engine/scripting/scene_values.h>
 #include <engine/scripting/script_host.h>
@@ -82,6 +84,12 @@ public:
 		// runs but its graph could not be used), nullopt while it has no animator yet (spawned since the last frame).
 		// Null: none ever, so graph writes wait and reads give nil.
 		std::function<std::optional<GraphView>(EntityId)> graphs;
+		// Told of each entity a script destroys, just before it goes with all under it. Null: nobody asks.
+		std::function<void(EntityId)> removing;
+		// What characters do with things, and the played one's choice (Milestone 14, slice 4). Null: the scene has none of it.
+		// Both must outlive this, which takes the events of the first.
+		gameplay::Interactions* interactions = nullptr;
+		gameplay::InteractionChooser* chooser = nullptr;
 		// Records what the scripts cost from their loading on (ScriptRuntime::record, costs()); the clock is a test's.
 		bool record = false;
 		RecordClock record_clock = nullptr;
@@ -95,6 +103,8 @@ public:
 
 	// Input for the next tick; presses are kept until a tick has seen them. Simulate gives none.
 	void set_input(const gameplay::InputFrame& input);
+	// Takes an action out of it, held and pressed: the press was for the list of what can be done (Milestone 14).
+	void take_out_input(std::string_view action);
 	void pre_physics();
 	void post_physics(std::span<const gameplay::AnimationNotice> notices);
 	// on_stop() on every running instance, before the session ends.
@@ -146,6 +156,17 @@ public:
 	std::optional<std::string> graph_state(EntityId entity) const override;
 	bool has_game() const override { return game_ != nullptr; }
 	bool has_horde() const override { return game_ && game_->horde(); }
+	InteractAnswer interact_can(EntityId actor, EntityId object, std::string_view action) override;
+	InteractAnswer interact_use(EntityId actor, EntityId object, std::string_view action) override;
+	bool interact_cancel(EntityId actor) override;
+	std::optional<InteractNow> interact_current(EntityId actor, std::string_view channel) override;
+	EntityId interact_target() const override;
+	EntityId interact_held(EntityId actor, std::string_view hand) override;
+	void interact_suspend(std::string_view reason) override;
+	void interact_resume(std::string_view reason) override;
+	EntityId interact_find(std::string_view key) override;
+	std::string object_state(EntityId entity, std::string_view name) override;
+	void set_object_state(EntityId entity, std::string_view name, std::string_view value, bool at_once) override;
 	std::size_t horde_alive() const override;
 	std::uint64_t horde_kills() const override;
 	std::size_t horde_spawn(EntityId spawner, std::size_t count) override;
@@ -181,6 +202,7 @@ public:
 	int targets_left() const override;
 	std::vector<EntityId> targets() const override;
 	EntityId player() const override;
+	EntityId controlled() const override;
 	std::string phase() const override;
 	void win() override;
 	void lose() override;
@@ -201,6 +223,12 @@ private:
 	// tick (RuntimeLimits::instructions_per_tick).
 	void deliver(EntityId entity, std::string callback, std::vector<Value> args);
 	std::optional<EntityRecord> record(EntityId entity) const;
+	// The file of a thing or a character with states, its Interactions up to date; throws when it is none.
+	const assets::ObjectData& object_file(EntityId entity);
+	// Throws unless these can be asked: a character, a thing, and an action of its file.
+	void check_request(EntityId actor, EntityId object, std::string_view action);
+	void check_character(EntityId actor) const;
+	InteractAnswer reply(EntityId actor, EntityId object, std::string_view action, const gameplay::InteractionAnswer& answer) const;
 	// Its local transform as scripts see it, without copying the rest of the entity.
 	Transform transform_of(EntityId entity) const;
 	std::array<double, 16> world_matrix(EntityId entity) const;

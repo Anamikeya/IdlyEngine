@@ -1,0 +1,142 @@
+# One line of Lua for every name of docs/lua/engine.lua, as the tool `guide` shows it: the name, then the line (docs/MCP.md, "The guide").
+# agent_guide_tests runs each in a script's `tick` on the Third Person template's Player; one that begins with `function Door:` or
+# `local Door =` is a part of a script's class. The Player is a character: its front is its +Z. A camera's is its -Z.
+print                           print(self.entity.name, "is at", self.entity.position)
+require                         local util = require("/Game/Scripts/Goal")
+log.info                        log.info("started", engine.ticks())
+log.warn                        log.warn("no door for", self.entity.name)
+Vec3                            self.entity.position = self.entity.position + Vec3(0, 0.5, 0)
+Vec3.x                          local across = self.entity.position.x
+Vec3.y                          local p = self.entity.position; self.entity.position = Vec3(p.x, p.y + 0.1, p.z)
+Vec3.z                          local along = self.entity.position.z
+Vec3:length                     local speed = (self.entity.velocity or Vec3()):length()
+Vec3:normalized                 local way = (engine.find("Goal").world_position - self.entity.world_position):normalized()
+Vec3:dot                        local ahead = self.entity.world_rotation:rotate(Vec3(0, 0, 1)):dot(Vec3(0, 0, -1)) > 0
+Vec3:cross                      local side = Vec3(0, 1, 0):cross(engine.camera.forward())
+Color                           local red = Color(1, 0, 0)
+Color.r                         local red = Color(0.8, 0.2, 0.1).r
+Color.g                         local green = Color(0.8, 0.2, 0.1).g
+Color.b                         local blue = Color(0.8, 0.2, 0.1).b
+Color.a                         local opacity = Color(1, 1, 1, 0.5).a
+Quat                            self.entity.rotation = Quat()
+Quat.x                          local x = self.entity.rotation.x
+Quat.y                          local y = self.entity.rotation.y
+Quat.z                          local z = self.entity.rotation.z
+Quat.w                          local w = self.entity.rotation.w
+Quat.from_euler                 self.entity.rotation = Quat.from_euler(0, 90, 0)
+Quat.axis_angle                 self.entity.rotation = Quat.axis_angle(Vec3(0, 1, 0), engine.time() * 45)
+Quat:euler                      local turned = self.entity.rotation:euler().y
+Quat:rotate                     local ahead = self.entity.world_rotation:rotate(Vec3(0, 0, 1))
+Quat:inverse                    local back = self.entity.rotation:inverse()
+Asset                           local rock = Asset("/Game/models/rock")
+Asset.name                      local name = Asset("/Game/models/rock").name
+Entity                          self.target = self.target or Entity()
+Entity.id                       local id = self.entity.id
+Entity.name                     if self.entity.name == "Player" then print("the player") end
+Entity.valid                    if self.target and self.target.valid then print(self.target.name) end
+Entity.parent                   local above = self.entity.parent; if above then print(above.name) end
+Entity.position                 self.entity.position = self.entity.position + Vec3(0, 0, -1) * 0.02
+Entity.rotation                 self.entity.rotation = Quat.from_euler(0, 90, 0)
+Entity.scale                    self.entity.scale = Vec3(1, 1.2, 1)
+Entity.world_position           local away = (engine.find("Goal").world_position - self.entity.world_position):length()
+Entity.world_rotation           local ahead = self.entity.world_rotation:rotate(Vec3(0, 0, 1))
+Entity.velocity                 local crate = engine.find("Crate 1"); crate.velocity = Vec3(0, 3, 0)
+Entity.dynamic                  if engine.find("Crate 1").dynamic then print("physics moves it") end
+Entity.health                   if (self.entity.health or 0) > 0 then print("alive") end
+Entity.script                   local goal = engine.find("Goal").script; if goal then print(goal.radius) end
+Entity:children                 for _, child in ipairs(self.entity:children()) do print(child.name) end
+Entity:destroy                  local crate = engine.find("Crate 1"); if crate then crate:destroy() end
+Entity:apply_impulse            engine.find("Crate 1"):apply_impulse(Vec3(0, 200, 0))
+Entity:play                     self.entity:play("Walk_Loop", 0.2)
+Entity:fire_effect              engine.find("Smoke"):fire_effect(self.entity.world_position)
+Entity:ragdoll                  self.entity:ragdoll()
+Entity:set_param                engine.find("Actor"):set_param("mood", 0.5)
+Entity:trigger                  self.entity:trigger("roll")
+Entity:param                    local speed = self.entity:param("speed")
+Entity:anim_state               if self.entity:anim_state() == "idle" then print("standing") end
+Entity:object_state             if engine.interact.find("box"):object_state("lid") == "open" then print("it is open") end
+Entity:set_object_state         engine.interact.find("box"):set_object_state("lid", "open")
+Entity:damage                   engine.find("Target"):damage(10)
+engine.find                     self.door = self.door or engine.find("Goal")
+engine.spawn                    local copy = engine.spawn(engine.find("Crate 1"), Vec3(0, 5, -4))
+RaycastHit                      local hit = engine.raycast(self.entity.world_position + Vec3(0, 1, 0), Vec3(0, -1, 0), 2, self.entity)
+RaycastHit.entity               local hit = engine.raycast(Vec3(0, 5, -3), Vec3(0, -1, 0)); if hit and hit.entity then print(hit.entity.name) end
+RaycastHit.point                local hit = engine.raycast(Vec3(0, 5, -3), Vec3(0, -1, 0)); if hit then print(hit.point) end
+RaycastHit.normal               local hit = engine.raycast(Vec3(0, 5, -3), Vec3(0, -1, 0)); if hit and hit.normal.y > 0.7 then print("floor") end
+RaycastHit.distance             local hit = engine.raycast(Vec3(0, 5, -3), Vec3(0, -1, 0)); if hit then print(hit.distance, "m") end
+engine.raycast                  local hit = engine.raycast(self.entity.world_position + Vec3(0, 1, 0), Vec3(0, 0, -1), 3, self.entity)
+engine.ticks                    if engine.ticks() % 60 == 0 then print("a second went by") end
+engine.time                     local swing = math.sin(engine.time() * 2)
+engine.interact.can             local ok, reason, text = engine.interact.can(self.entity, engine.find("Box"), "open"); if not ok then print(reason, text) end
+engine.interact.use             local ok, reason, text = engine.interact.use(self.entity, engine.find("Box"), "open"); if not ok then print(reason, text) end
+engine.interact.cancel          if engine.interact.cancel(self.entity) then print("it stops") end
+engine.interact.current         local now = engine.interact.current(self.entity); if now then print(now.action, now.step) end
+engine.interact.target          local thing = engine.interact.target(); if thing then print("E is for", thing.name) end
+engine.interact.held            local thing = engine.interact.held(self.entity, "left"); if thing then print("the left hand has", thing.name) end
+engine.interact.find            local box = engine.interact.find("box"); if box then print(box.position) end
+engine.interact.suspend         engine.interact.suspend("talking")
+engine.interact.resume          engine.interact.resume("talking")
+Interaction                     local now = engine.interact.current(self.entity); if now then print(now.action, now.step) end
+Interaction.object              local now = engine.interact.current(self.entity); if now and now.object then print(now.object.name) end
+Interaction.action              local now = engine.interact.current(self.entity); if now then print(now.action) end
+Interaction.step                local now = engine.interact.current(self.entity); if now and now.step == "loop" then print("it is there") end
+Interaction.posture             local now = engine.interact.current(self.entity); if now and now.posture == "sitting" then print("it sits") end
+Interaction.leaving             local now = engine.interact.current(self.entity); if now and now.leaving then print("it gets up") end
+engine.input.held               if engine.input.held("Sprint") then print("fast") end
+engine.input.down               if engine.input.down("Sprint") then print("fast") end
+engine.input.pressed            if engine.input.pressed("Jump") then print("jump") end
+engine.input.axis               local forward = engine.input.axis("move_y")
+engine.game.active              if engine.game.active() then engine.game.announce("Hello") end
+engine.game.score               if engine.game.score() >= 100 then engine.game.win() end
+engine.game.add_score           engine.game.add_score(10, "Found it")
+engine.game.announce            engine.game.announce("The door is locked")
+engine.game.time_left           if engine.game.time_left() < 10 then engine.game.announce("Hurry") end
+engine.game.add_time            engine.game.add_time(20)
+engine.game.give_ammo           engine.game.give_ammo(30)
+engine.game.targets_left        if engine.game.targets_left() == 0 then print("all down") end
+engine.game.targets             for _, target in ipairs(engine.game.targets()) do print(target.name) end
+engine.game.player              local shooter = engine.game.player()
+engine.game.controlled          local who = engine.game.controlled(); if who then print(who.name) end
+engine.game.phase               if engine.game.phase() == "playing" then print("on") end
+engine.game.win                 engine.game.win()
+engine.game.lose                engine.game.lose()
+engine.game.load_scene          engine.game.load_scene("Scenes/level.scene")
+engine.horde.active             if engine.horde.active() then print(engine.horde.count()) end
+engine.horde.count              local alive = engine.horde.count()
+engine.horde.kills              local killed = engine.horde.kills()
+engine.horde.spawn              local came = engine.horde.spawn(engine.find("Spawner"), 5)
+engine.horde.set_spawning       engine.horde.set_spawning(engine.find("Spawner"), false)
+engine.horde.damage             local died = engine.horde.damage(self.entity.world_position, 4, 50)
+engine.horde.kill_all           engine.horde.kill_all()
+engine.character.move           engine.character.move(self.entity, 0, -2)
+engine.character.jump           engine.character.jump(self.entity)
+engine.character.grounded       if engine.character.grounded(self.entity) then print("on the ground") end
+engine.character.velocity       local speed = engine.character.velocity(self.entity):length()
+engine.camera.active            if engine.camera.active() then print(engine.camera.yaw()) end
+engine.camera.entity            local camera = engine.camera.entity()
+engine.camera.target            local followed = engine.camera.target()
+engine.camera.set_target        engine.camera.set_target(engine.find("Goal"))
+engine.camera.yaw               local yaw = engine.camera.yaw()
+engine.camera.pitch             local pitch = engine.camera.pitch()
+engine.camera.turn              engine.camera.turn(1, 0)
+engine.camera.set_angles        engine.camera.set_angles(90, 10)
+engine.camera.switch_shoulder   engine.camera.switch_shoulder()
+engine.camera.side              local right = engine.camera.side() == 1
+engine.camera.distance          local metres = engine.camera.distance()
+engine.camera.set_distance      engine.camera.set_distance(engine.input.held("Shoulder") and 2 or 4)
+engine.camera.forward           local ahead = engine.camera.forward()
+engine.camera.position          local eye = engine.camera.position()
+EngineScript.entity             local p = self.entity.position
+EngineScript.properties         local Door = { properties = { speed = 2.0, message = "It opens" } }
+EngineScript:start              function Door:start() self.bottom = self.entity.position.y end
+EngineScript:tick               function Door:tick(dt) self.age = (self.age or 0) + dt end
+EngineScript:late_tick          function Door:late_tick(dt) self.seen = self.entity.world_position end
+EngineScript:on_hit             function Door:on_hit(other, speed, point, normal) if speed > 3 then print(other.name, "hit it") end end
+EngineScript:on_trigger_enter   function Door:on_trigger_enter(other) if other == engine.game.controlled() then self.inside = true end end
+EngineScript:on_trigger_exit    function Door:on_trigger_exit(other) if other == engine.game.controlled() then self.inside = false end end
+EngineScript:on_damage          function Door:on_damage(amount, cause, point) print("lost", amount, "to", cause) end
+EngineScript:on_death           function Door:on_death() engine.game.add_score(50, "Broken") end
+EngineScript:on_clip_event      function Door:on_clip_event(name, point) if name == "footstep" then self.steps = (self.steps or 0) + 1 end end
+EngineScript:on_interact        function Door:on_interact(action, phase, actor) if action == "open" and phase == "end" then self.by = actor.name end end
+EngineScript:on_object_state    function Door:on_object_state(name, value, before) if name == "door" then print("it was", before, "and is", value) end end
+EngineScript:on_stop            function Door:on_stop() print("over") end

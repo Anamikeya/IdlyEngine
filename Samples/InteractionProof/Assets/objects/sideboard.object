@@ -1,0 +1,3 @@
+ENGINE_OBJECT 1
+name "Sideboard"
+place top at 0 0.80 0.015 size 1.2 0.4 0.43  # 3 cm over its front, where a hand gets under a thing's edge
