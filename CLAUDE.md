@@ -117,7 +117,8 @@ build also compiles the test programs: look for warnings in its log too.
 
 - Every case is its own CTest test, named `<program>.<case>`, discovered after each build (`cmake/GameEngineTesting.cmake`).
 - Labels: `unit`, `integration`, `smoke`, `physics`, `gameplay`, `animation`, `scripting`, `runtime`, `package`,
-  `player`, `horde`, `effects`, `networking`, `gns`, `dead_signal`, `editor`, `assets`, `online`.
+  `player`, `horde`, `effects`, `networking`, `gns`, `dead_signal`, `editor`, `assets`, `online`;
+  `gpu` (draws, needs OpenGL 4.1) and `timing` (asserts a time), the two that the hosted CI leaves out.
 
 ```powershell
 cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -j 8 --output-on-failure > test.log 2>&1"
@@ -129,7 +130,8 @@ cmd /c "tools\msvc.cmd ctest --test-dir build-m8-windows-msvc-release -R editor_
   `.\scripting_tests.exe --list`, `.\scripting_tests.exe --run <case>`, or no arguments for every case.
 - Add a test program with `gameengine_add_test_executable(<name> LABELS ... SOURCES ... LIBRARIES ...)` in
   `Tests/CMakeLists.txt`. Never remove or weaken an existing test. A case that asserts a time goes in its
-  `SERIAL_CASES ...` too: CTest then runs it with no other test beside it.
+  `SERIAL_CASES ...` too: CTest then runs it with no other test beside it. A case that draws, also through a hidden editor or
+  player or `--capture`, goes in `GPU_CASES ...`.
 - `headless_tests.reference_json_unchanged` and `engine_core_tests` compare the games' JSON and every `.scene` in the
   repository with `docs/evidence/m12-baseline/`, byte for byte. Make a reference again only when an output changes on
   purpose. A new `.scene` needs a reference, or a line in `reference_scenes/not_compared.txt`.
@@ -158,8 +160,8 @@ ENGINE_TEST(gate_opens_when_button_pressed) {
 ```
 
 Pitfalls that have each cost a failed run:
-- `ENGINE_CHECK_EQ(a, b)` binds `const auto&` to each side: `f().x`, `status()->clip` or `vec_of_temp().back()`
-  dangle. Copy into a local first.
+- `const auto& x = f()->y` dangles when `f()` returns an optional or a `Result` by value (`world_transform`, `inspect`).
+  Copy it. `ENGINE_CHECK_EQ(f()->y, ...)` is safe: it is a call.
 - `for (auto& x : f().value())` over a temporary `Result` dangles in C++20. Hold the `Result` in a local.
 - A brace list inside `ENGINE_CHECK` splits the macro at its commas: add a second pair of parentheses.
 - Never draw random numbers inside one call's arguments: their order differs between MSVC and clang.

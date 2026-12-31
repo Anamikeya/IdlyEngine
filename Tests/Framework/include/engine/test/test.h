@@ -45,6 +45,14 @@ std::string describe_comparison(std::string_view expression, const A& a, const B
 	return out.str();
 }
 
+template <typename A, typename B>
+void check_equal(std::string_view file, int line, std::string_view expression, const A& a, const B& b)
+{
+	if (!(a == b)) {
+		report_failure(file, line, describe_comparison(expression, a, b));
+	}
+}
+
 inline bool near(double a, double b, double tolerance)
 {
 	return std::fabs(a - b) <= tolerance;
@@ -75,15 +83,8 @@ inline bool near(double a, double b, double tolerance)
 		}                                                                                                    \
 	} while (false)
 
-#define ENGINE_CHECK_EQ(a, b)                                                                                \
-	do {                                                                                                     \
-		const auto& engine_test_a = (a);                                                                     \
-		const auto& engine_test_b = (b);                                                                     \
-		if (!(engine_test_a == engine_test_b)) {                                                             \
-			::engine::test::report_failure(__FILE__, __LINE__,                                               \
-				::engine::test::describe_comparison("CHECK_EQ(" #a ", " #b ")", engine_test_a, engine_test_b)); \
-		}                                                                                                    \
-	} while (false)
+// A call, so that a temporary in `a` or `b` lives until they are compared: `f().x` and `optional_of()->x` are safe.
+#define ENGINE_CHECK_EQ(a, b) ::engine::test::check_equal(__FILE__, __LINE__, "CHECK_EQ(" #a ", " #b ")", (a), (b))
 
 #define ENGINE_CHECK_NEAR(a, b, tolerance)                                                                   \
 	do {                                                                                                     \

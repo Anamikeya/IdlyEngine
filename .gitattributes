@@ -1,3 +1,7 @@
+# Every file is checked out as it was committed. Git for Windows would otherwise turn LF into CRLF (its default, and GitHub's
+# Windows images do), and tests compare files byte for byte: generated documents, scenes, scripts, the guide.
+* -text
+
 # editor_ux_tests.shortcuts_document_is_current compares this file with the generated text byte for byte, so it must
 # check out with LF everywhere, including on runners whose Git converts to CRLF (GitHub's Windows images do).
 docs/EDITOR_SHORTCUTS.md text eol=lf

@@ -47,6 +47,7 @@ def fetch(destination, name, url, commit):
     target.mkdir(parents=True)
     git("init", "--quiet", cwd=target)
     git("remote", "add", "origin", url, cwd=target)
+    git("config", "core.autocrlf", "false", cwd=target)  # The files as their authors have them.
     # GitHub serves reachable commits by id, so a shallow fetch of exactly the locked commit works.
     git("fetch", "--quiet", "--depth", "1", "origin", commit, cwd=target)
     git("checkout", "--quiet", "FETCH_HEAD", cwd=target)

@@ -28,7 +28,7 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
     const auto &content = view.content();
     SceneParts parts;
     // How a mesh renderer draws: its model, material and surface, under `key`.
-    const auto look_of = [&](const MeshComponent &look, EntityId key, const std::function<void(const std::string &)> &problem) {
+    const auto look_of = [&](const MeshComponent &look, EntityId key, const std::function<void(const std::string &)> &tell) {
         const auto *m = &look;
         renderer::Surface surface{linear(m->color), m->roughness, m->metallic};
         surface.uv_scale_u = m->uv_scale_u; surface.uv_scale_v = m->uv_scale_v;
@@ -38,25 +38,25 @@ SceneParts scene_parts(const SceneView &view, const std::vector<EntityRecord> &e
         if (!m->mesh_asset.empty()) {
             const auto &resolved = content.resolve(m->mesh_asset, assets::AssetType::Mesh);
             handle = resolved.mesh.index ? resolved.mesh : renderer::builtin_cube;
-            if (!resolved.mesh.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
+            if (!resolved.mesh.index) { surface.linear_color = placeholder_color; tell(resolved.problem); }
         }
         if (!m->texture.empty()) {
             const auto &resolved = content.resolve(m->texture, assets::AssetType::Texture);
             surface.texture = resolved.texture;
-            if (!resolved.texture.index) { surface.linear_color = placeholder_color; problem(resolved.problem); }
+            if (!resolved.texture.index) { surface.linear_color = placeholder_color; tell(resolved.problem); }
         }
         renderer::MaterialHandle material = renderer::builtin_lit;
         if (!m->material.empty()) {
             const auto &resolved = content.resolve(m->material, assets::AssetType::Material);
             if (resolved.material.index) material = resolved.material;
-            else { surface.linear_color = placeholder_color; problem(resolved.problem); }
-            if (!resolved.problem.empty() && resolved.material.index) problem(resolved.problem);
+            else { surface.linear_color = placeholder_color; tell(resolved.problem); }
+            if (!resolved.problem.empty() && resolved.material.index) tell(resolved.problem);
         }
         std::vector<renderer::PartMaterial> materials;
         for (const auto &slot : m->material_slots) {
             const auto &resolved = content.resolve(slot.material, assets::AssetType::Material);
             if (resolved.material.index) materials.push_back({slot.slot, resolved.material});
-            if (!resolved.problem.empty()) problem(resolved.problem);
+            if (!resolved.problem.empty()) tell(resolved.problem);
         }
         return renderer::MeshBinding{key, handle, material, true, surface, std::move(materials), nullptr, std::nullopt};
     };

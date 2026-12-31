@@ -1442,9 +1442,9 @@ private:
 			return add(d_.places, lines_.places, std::move(place), "this place", same);
 		}
 		if (head == "carry") {
-			using Where = ObjectCarry::Where;
+			using CarryWhere = ObjectCarry::Where;
 			ObjectCarry carry;
-			if (!one_of(carry.where, {Where::Hand, Where::Chest, Where::View}, "hand, chest or view") ||
+			if (!one_of(carry.where, {CarryWhere::Hand, CarryWhere::Chest, CarryWhere::View}, "hand, chest or view") ||
 				!options({"at", "rot"}, {"at"}, [&](std::string_view word) { return word == "at" ? vector(carry.at, "at") : vector(carry.rotation, "rot"); })) {
 				return false;
 			}

@@ -1831,7 +1831,7 @@ ENGINE_TEST(recorded_times_failures_skips_and_removals_go_to_their_rows)
 	runtime.detach(2);
 	ENGINE_REQUIRE(runtime.attach(1, "/Game/Scripts/Bad"));
 	const ScriptCosts later = runtime.costs();
-	const ScriptProfile& gone = profile_of(later, "Wait");
+	const ScriptProfile gone = profile_of(later, "Wait");
 	ENGINE_CHECK_EQ(gone.instances, std::size_t{1});
 	ENGINE_CHECK_EQ(gone.removed_instances, std::uint64_t{2});
 	ENGINE_CHECK_EQ(gone.removed.calls, std::uint64_t{5});
@@ -1925,7 +1925,7 @@ ENGINE_TEST(a_hot_reload_starts_the_scripts_costs_again)
 		ENGINE_CHECK(costs.scripts[i].recent_sum == CallCost{});
 	}
 	ENGINE_CHECK(less.instances.empty() && !costs.instances.empty()); // Left out, as asked.
-	const ScriptProfile& a = profile_of(costs, "A");
+	const ScriptProfile a = profile_of(costs, "A");
 	// Its share is of the one tick since, B's of all four.
 	ENGINE_REQUIRE(costs.recent.size() == 4);
 	ENGINE_CHECK_EQ(a.ticks, std::uint64_t{1});

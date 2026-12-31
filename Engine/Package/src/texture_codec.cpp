@@ -22,10 +22,18 @@
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4505) // stb_dxt's functions that are not used here.
+// `minp` and `maxp` in stb__OptimizeColorsBlock: its loop always sets them, which cl does not see when it inlines less
+// (/Ob1, RelWithDebInfo: the windows-msvc-ci preset). Code generation gives these, so SYSTEM does not silence them.
+#pragma warning(disable : 4701 4703)
+#elif defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized" // The same two.
 #endif
 #include <stb_dxt.h>
 #ifdef _MSC_VER
 #pragma warning(pop)
+#elif defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
 #endif
 #endif
 

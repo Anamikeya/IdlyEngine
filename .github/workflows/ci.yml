@@ -1,7 +1,10 @@
 # Build and test on every push and pull request.
 # Dependencies are not in this repository; they are checked out at the commits pinned in
-# cmake/DependencyLock.cmake. Status: authored and dry-run locally (same scripts and presets),
-# not yet executed on GitHub-hosted runners.
+# cmake/DependencyLock.cmake.
+#
+# The hosted runners have no graphics driver with OpenGL 4.1, and are slower than the PC the time limits were set on. So
+# the tests labelled `gpu` (they draw) and `timing` (they assert a time) are left out here, and only here: run
+# `ctest` without -LE on a PC before a release.
 name: ci
 
 on:
@@ -41,15 +44,28 @@ jobs:
 
       - name: Configure
         shell: pwsh
-        run: ./cmake/scripts/dev-shell.ps1 cmake --preset ${{ matrix.preset }}
+        run: |
+          ./cmake/scripts/dev-shell.ps1 cmake --preset ${{ matrix.preset }} -DGAMEENGINE_TEST_TIMEOUT_SCALE=4 2>&1 | Tee-Object -FilePath configure.log
+          exit $LASTEXITCODE
 
       - name: Build
         shell: pwsh
-        run: ./cmake/scripts/dev-shell.ps1 cmake --build --preset ${{ matrix.preset }}
+        # -k 0: every error in one run, not only the first.
+        run: |
+          ./cmake/scripts/dev-shell.ps1 cmake --build --preset ${{ matrix.preset }} "--" -k 0 2>&1 | Tee-Object -FilePath build.log
+          exit $LASTEXITCODE
 
       - name: Test
         shell: pwsh
-        run: ./cmake/scripts/dev-shell.ps1 ctest --preset ${{ matrix.preset }} --output-junit ctest-results.xml
+        run: ./cmake/scripts/dev-shell.ps1 ctest --preset ${{ matrix.preset }} -j 4 -LE "^(gpu|timing)$" --output-junit ctest-results.xml
+
+      - name: Say what failed
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($log in 'configure.log', 'build.log') { if (Test-Path $log) { python -I cmake/scripts/report_ci_failures.py build $log } }
+          $results = 'build/${{ matrix.preset }}/ctest-results.xml'
+          if (Test-Path $results) { python -I cmake/scripts/report_ci_failures.py tests $results }
 
       - name: Upload test results
         if: always()
@@ -73,14 +89,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build
 
       - name: Fetch locked dependencies
-        run: python3 -I cmake/scripts/fetch_dependencies.py "$GAMEENGINE_RESOURCES_DIR" box3d GameNetworkingSockets flecs glm spdlog glfw imgui ozz-animation lua sol2
+        # filament: not built here, but its third_party folder has the picture, glTF and texture code the engine compiles.
+        run: python3 -I cmake/scripts/fetch_dependencies.py "$GAMEENGINE_RESOURCES_DIR" box3d GameNetworkingSockets flecs glm spdlog glfw imgui filament ozz-animation lua sol2
 
       - name: Configure
         # Editor targets (GLFW) need X11/Wayland development packages and are unverified on Linux.
-        run: cmake --preset linux-gcc-debug -DGAMEENGINE_WARNINGS_AS_ERRORS=ON -DGAMEENGINE_STRICT_DEPENDENCY_LOCK=ON -DGAMEENGINE_BUILD_EDITOR=OFF
+        # -O1: the longest tests take minutes without it. Assertions stay on. With it GCC guesses at null pointers inside sol2
+        # and its own library: those stay warnings.
+        shell: bash # With pipefail, so that tee does not hide a failure.
+        run: cmake --preset linux-gcc-debug -DGAMEENGINE_WARNINGS_AS_ERRORS=ON -DGAMEENGINE_STRICT_DEPENDENCY_LOCK=ON -DGAMEENGINE_BUILD_EDITOR=OFF -DGAMEENGINE_TEST_TIMEOUT_SCALE=4 -DCMAKE_C_FLAGS_DEBUG="-O1 -g" -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g -Wno-error=null-dereference" 2>&1 | tee configure.log
 
       - name: Build
-        run: cmake --build --preset linux-gcc-debug
+        shell: bash
+        run: cmake --build --preset linux-gcc-debug -- -k 0 2>&1 | tee build.log
 
       - name: Test
-        run: ctest --preset linux-gcc-debug
+        run: ctest --preset linux-gcc-debug -j 4 -LE "^(gpu|timing)$" --output-junit ctest-results.xml
+
+      - name: Say what failed
+        if: failure()
+        shell: bash
+        run: |
+          for log in configure.log build.log; do if [ -f "$log" ]; then python3 -I cmake/scripts/report_ci_failures.py build "$log"; fi; done
+          results=build/linux-gcc-debug/ctest-results.xml
+          if [ -f "$results" ]; then python3 -I cmake/scripts/report_ci_failures.py tests "$results"; fi

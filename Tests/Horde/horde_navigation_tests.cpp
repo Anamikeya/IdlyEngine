@@ -336,7 +336,7 @@ ENGINE_TEST(tiles_follow_a_target_that_moves)
 	std::uint64_t entered = 0;
 	for (int i = 0; i < 60; ++i) {
 		w.step(tick);
-		entered += tile() != in ? 1 : 0;
+		if (tile() != in) ++entered;
 		in = tile();
 	}
 	ENGINE_CHECK_EQ(w.flow_tiles()->counters().searches, settled.searches);

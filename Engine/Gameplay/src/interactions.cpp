@@ -2270,7 +2270,7 @@ struct Interactions::Impl {
 			if (other == thing || !what.data || !what.data->size) {
 				continue;
 			}
-			const auto& m = scene.world_transform(other)->matrix;
+			const auto m = scene.world_transform(other)->matrix; // A copy: the transform is a temporary.
 			if (const ObjectVector half = half_size(other); near_it(m[12], m[14], half) && !held.contains(other) && !is_under(other, thing)) {
 				out.push_back({place_now(other), half});
 			}

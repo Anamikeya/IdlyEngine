@@ -88,7 +88,10 @@ if(TARGET engine::scripting)
 	gameengine_add_test_executable(scripting_tests
 		LABELS scripting unit
 		SOURCES Scripting/lua_smoke_tests.cpp Scripting/script_runtime_tests.cpp
-		LIBRARIES gameengine::sol2 engine::scripting)
+		LIBRARIES gameengine::sol2 engine::scripting
+		SERIAL_CASES a_runaway_script_is_stopped_even_if_it_catches_the_error the_default_budget_stops_a_loop_quickly
+			a_pathological_pattern_is_stopped_like_a_loop unbounded_library_loops_are_stopped
+			copies_comparisons_and_parsing_of_long_strings_are_stopped)
 	# Milestone 13, trial 0b: Lua and sol2 on a Windows fiber, for the debugger still to be decided. No engine code.
 	if(WIN32)
 		gameengine_add_test_executable(fiber_trial_tests
@@ -210,11 +213,14 @@ if(TARGET engine_player_core)
 	set(player_test_sources Player/player_tests.cpp)
 	if(TARGET engine_player)
 		list(APPEND player_test_sources Player/hidden_perf_run_tests.cpp) # Starts engine_player.exe --hidden (Milestone 12).
+		set(player_gpu_cases GPU_CASES a_hidden_timed_run_draws_1080p_and_shows_no_window a_hidden_run_times_the_pictures_asked_for
+			a_pack_for_phones_is_refused_where_it_would_be_drawn)
 	endif()
 	gameengine_add_test_executable(player_tests
 		LABELS player integration
 		SOURCES ${player_test_sources}
-		LIBRARIES engine_player_core engine_play_hud engine::package)
+		LIBRARIES engine_player_core engine_play_hud engine::package
+		${player_gpu_cases})
 	if(TARGET engine_player)
 		target_include_directories(player_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(player_tests PRIVATE "ENGINE_PLAYER_EXE=\"$<TARGET_FILE:engine_player>\"")
@@ -282,7 +288,7 @@ if(TARGET engine_player_core)
 			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DPROJECT=${CMAKE_SOURCE_DIR}/Samples/PhysicsShooter"
 				"-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_input.txt" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/headless-command-line"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/headless_command_line_test.cmake")
-		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration")
+		set_tests_properties(engine.player.headless_command_line PROPERTIES TIMEOUT 180 LABELS "player;integration;gpu") # --capture draws.
 		add_test(NAME engine.player.interaction_proof_command_line
 			COMMAND "${CMAKE_COMMAND}" "-DPLAYER=$<TARGET_FILE:engine_player>" "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/interaction-proof-command-line"
 				-P "${CMAKE_CURRENT_SOURCE_DIR}/Player/interaction_proof_command_line_test.cmake")
@@ -369,7 +375,8 @@ if(TARGET engine_editor_session)
 			TIMEOUT 300
 			LABELS editor gameplay unit
 			SOURCES Editor/editor_interaction_tests.cpp
-			LIBRARIES engine_editor_session)
+			LIBRARIES engine_editor_session
+			GPU_CASES a_chair_is_made_and_fitted_by_clicks_in_the_hidden_editor)
 		target_compile_definitions(editor_interaction_tests PRIVATE "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
 		add_dependencies(editor_interaction_tests interaction_proof_project)
 		target_include_directories(editor_interaction_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
@@ -426,7 +433,8 @@ if(TARGET engine_editor_session)
 		LABELS editor scripting integration
 		SOURCES Editor/editor_debug_tests.cpp
 		LIBRARIES engine_editor_session
-		SERIAL_CASES time_stopped_is_in_no_measurement)
+		SERIAL_CASES time_stopped_is_in_no_measurement
+		GPU_CASES a_hidden_editor_closed_while_stopped_ends_cleanly a_debugging_session_by_clicks_and_keys_keeps_unsaved_text)
 	target_include_directories(editor_debug_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 	target_compile_definitions(editor_debug_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	if(TARGET engine_editor)
@@ -442,7 +450,9 @@ if(TARGET engine_editor_session)
 			LABELS editor integration
 			SOURCES Editor/editor_remote_tests.cpp Editor/editor_remote_interaction_tests.cpp
 			LIBRARIES engine_editor_session
-			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained)
+			SERIAL_CASES a_page_of_twenty_thousand_entities_meets_its_time scripts_leave_under_a_tenth_of_their_time_unexplained
+			GPU_CASES relay_drives_a_hidden_editor_end_to_end an_agent_debugs_a_script_in_a_hidden_editor
+				the_users_breakpoint_reached_by_an_agents_step_opens_the_debugger previews_and_the_hud_are_seen_through_a_hidden_editor)
 		target_include_directories(editor_remote_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(editor_remote_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\""
 			"ENGINE_MCP_EXE=\"$<TARGET_FILE:engine_mcp>\"" "GAMEENGINE_PROOF_PROJECT=\"${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/interaction-proof\"")
@@ -458,7 +468,12 @@ if(TARGET engine_editor_session)
 		TIMEOUT 600
 		LABELS editor integration
 		SOURCES Editor/editor_limits_tests.cpp
-		LIBRARIES engine_editor_session)
+		LIBRARIES engine_editor_session
+		GPU_CASES the_hidden_editor_draws_a_hierarchy_5000_deep a_timed_editing_run_drags_and_times_the_panels
+			a_timed_run_records_script_costs_only_when_asked the_hidden_editor_lists_a_scripts_findings_and_package_prints_them
+			the_hidden_editor_draws_a_deep_chain_in_folders_nested_deep the_hidden_editor_draws_only_the_rows_in_sight
+			the_hidden_editor_scrolls_its_hierarchy_to_a_far_row_being_renamed the_hidden_editor_says_when_far_colliders_are_left_out
+			the_hidden_editor_draws_2400_animated_mannequins)
 	target_include_directories(editor_limits_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 	target_compile_definitions(editor_limits_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	if(TARGET engine_editor)
@@ -472,11 +487,19 @@ if(TARGET engine_editor_session)
 	target_compile_definitions(editor_shooter_tests PRIVATE "GAMEENGINE_TEST_SAMPLES_DIR=\"${CMAKE_SOURCE_DIR}/Samples\"")
 	# project_starter_tests.cpp (Milestone 14, slice T2) runs the commands of a new project's AGENTS.md as they stand there, and
 	# engine_mcp and a hidden editor as its .mcp.json and guide start them.
+	set(template_gpu_cases "")
+	if(TARGET player_kit AND TARGET engine_editor AND TARGET engine_mcp) # Only then are the programs started.
+		set(template_gpu_cases GPU_CASES a_blank_project_s_guide_works_as_written a_physics_shooter_project_s_guide_works_as_written
+			a_horde_project_s_guide_works_as_written a_third_person_project_s_guide_works_as_written
+			a_script_put_on_by_hand_plays_and_the_guide_s_check_shows_its_mistakes
+			a_new_project_s_mcp_json_reaches_the_editor_its_guide_starts)
+	endif()
 	gameengine_add_test_executable(project_template_tests
 		TIMEOUT 180
 		LABELS editor unit
 		SOURCES Editor/project_template_tests.cpp Editor/project_starter_tests.cpp Editor/room_template_tests.cpp
-		LIBRARIES engine_editor_session engine_play_hud)
+		LIBRARIES engine_editor_session engine_play_hud
+		${template_gpu_cases})
 	target_include_directories(project_template_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 	target_compile_definitions(project_template_tests PRIVATE "GAMEENGINE_TEST_TEMPLATES_DIR=\"${CMAKE_SOURCE_DIR}/Templates\""
 		"GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
@@ -495,7 +518,8 @@ if(TARGET engine_editor_session)
 			TIMEOUT 180
 			LABELS editor scripting unit
 			SOURCES Editor/agent_guide_tests.cpp
-			LIBRARIES engine_editor_session engine::guide)
+			LIBRARIES engine_editor_session engine::guide
+			GPU_CASES one_call_of_every_tool_works_as_the_guide_shows_it the_topics_examples_work_as_written)
 		target_include_directories(agent_guide_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Remote")
 		target_compile_definitions(agent_guide_tests PRIVATE "GAMEENGINE_TEST_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 		add_dependencies(agent_guide_tests player_kit engine_editor engine_mcp)
@@ -543,7 +567,8 @@ if(WIN32 AND TARGET engine_desktop_renderer)
 	gameengine_add_test_executable(instanced_drawing_tests
 		LABELS renderer integration
 		SOURCES Renderer/instanced_drawing_tests.cpp Renderer/packed_texture_tests.cpp
-		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core)
+		LIBRARIES engine_desktop_renderer engine::assets gameengine_imgui_core
+		GPU_CASES ALL)
 	if(TARGET engine_play_hud) # What a phone shows when its game cannot start.
 		target_link_libraries(instanced_drawing_tests PRIVATE engine_play_hud)
 		target_compile_definitions(instanced_drawing_tests PRIVATE GAMEENGINE_TEST_HAS_PLAY_HUD=1)

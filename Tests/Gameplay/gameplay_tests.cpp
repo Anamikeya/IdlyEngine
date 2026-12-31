@@ -211,7 +211,7 @@ struct Arena {
 
 	double yaw_of(EntityId id) const
 	{
-		const auto& q = scene.inspect(id)->transform.rotation;
+		const auto q = scene.inspect(id)->transform.rotation;
 		return 2 * std::atan2(q.y, q.w);
 	}
 
@@ -1823,7 +1823,7 @@ ENGINE_TEST(a_horde_spawns_once_the_round_starts_goes_round_a_wall_and_hurts_the
 	const double before = *a.game->health(player);
 	a.ticks(60 * 15);
 	ENGINE_CHECK(a.game->counters().horde_attacks > 0);
-	ENGINE_CHECK(*a.game->health(player) < before);
+	ENGINE_CHECK(a.game->health(player).value_or(0) < before); // Dead by then, about 11 s in: no health to read.
 }
 
 // Milestone 12, slice 4: a street of placed pieces stops both kinds of player, is shot at, and is the horde's level as one

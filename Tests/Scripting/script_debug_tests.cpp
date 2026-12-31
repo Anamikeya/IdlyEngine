@@ -2231,7 +2231,12 @@ ENGINE_TEST(a_second_debugger_takes_the_place_of_the_first)
 // compiler gives it, and a text of it, are in this program and not in the player's and the games'.
 ENGINE_TEST(the_player_does_not_hold_the_debugger)
 {
-	const Lines words{std::string("ScriptDebugger@") + "scripting@engine", to_string(StopReason::Error), "(globals) or (entity id) is needed"};
+#ifdef _MSC_VER
+	const std::string name = std::string("ScriptDebugger@") + "scripting@engine";
+#else
+	const std::string name = std::string("9scripting") + "14ScriptDebugger";
+#endif
+	const Lines words{name, to_string(StopReason::Error), "(globals) or (entity id) is needed"};
 	const auto held = [&](const char* program) {
 		std::ifstream in(program, std::ios::binary);
 		const std::string bytes{std::istreambuf_iterator<char>(in), {}};

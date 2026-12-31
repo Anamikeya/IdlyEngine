@@ -213,7 +213,8 @@ struct Home : Room {
 			std::vector<EntityId> all{id};
 			for (std::size_t i = 0; i < all.size() && !by; ++i) {
 				char number[40];
-				for (const double v : scene.world_transform(all[i])->matrix) {
+				const auto matrix = scene.world_transform(all[i])->matrix;
+				for (const double v : matrix) {
 					std::snprintf(number, sizeof number, " %.17g", v == 0 ? 0.0 : v);
 					line += number;
 				}

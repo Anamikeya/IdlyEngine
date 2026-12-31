@@ -66,7 +66,9 @@ LIBRARIES ...)` (`cmake/GameEngineTesting.cmake`). After each build the executab
 `--list`, and every case becomes its own CTest test named `<target>.<case>`. Each case therefore
 runs in a fresh process, which isolates process-global state such as Box3D's world table.
 Case names must be unique within an executable. Cases that assert a time are named after
-`SERIAL_CASES`; CTest runs them with nothing beside them (`RUN_SERIAL`).
+`SERIAL_CASES`; CTest runs them with nothing beside them (`RUN_SERIAL`) and labels them `timing`. Cases that draw, also
+through a hidden editor or player or `--capture`, are named after `GPU_CASES` (`ALL` for a whole program) and labelled `gpu`.
+The hosted CI leaves both labels out (`docs/build/building.md`).
 
 ## Current suites (1,867 CTest entries, 2026-12-30)
 
@@ -269,8 +271,7 @@ with `python -I Tests/Assets/tools/generate_textures.py`. Cases that modify file
 
 Results of each milestone are in `docs/MILESTONE_<N>_REPORT.md`; the current one is 14.
 
-`main` is on the `origin` remote, which has `.github/workflows/ci.yml`, but no hosted CI result has been checked from
-this machine.
+The hosted CI (`.github/workflows/ci.yml`) runs on every push to `main`; what it leaves out is in `docs/build/building.md`.
 
 Not covered:
 - Real mouse and keyboard runs are not part of CTest, since they need an idle desktop. Results and what they did not reach
@@ -280,7 +281,7 @@ Not covered:
 - Cross-compiler determinism. Determinism tests compare two runs within one binary.
 - Symlink-escape rejection in `AssetDatabase` is implemented (canonical-path check) but untested:
   creating symlinks on Windows needs elevated rights.
-- The build without cgltf and stb_image that the Linux CI job uses has only been compiled with MSVC.
+- The build without cgltf and stb_image (a tree with no Filament) has only been compiled with MSVC, and no CI job uses it.
 
 ## Conventions
 

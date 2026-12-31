@@ -188,12 +188,12 @@ struct Cook {
             if (!data) continue;
             gameplay::ObjectSurroundings around;
             around.has_child = [&, top = entity](std::string_view name) {
-                std::vector<const EntityRecord *> waiting{top};
-                for (std::size_t i = 0; i < waiting.size(); ++i) {
-                    if (i && waiting[i]->name == name) return true;
-                    if (i && waiting[i]->components.interact) continue;
-                    if (const auto under = children.find(waiting[i]->id); under != children.end())
-                        waiting.insert(waiting.end(), under->second.begin(), under->second.end());
+                std::vector<const EntityRecord *> to_look_at{top};
+                for (std::size_t i = 0; i < to_look_at.size(); ++i) {
+                    if (i && to_look_at[i]->name == name) return true;
+                    if (i && to_look_at[i]->components.interact) continue;
+                    if (const auto under = children.find(to_look_at[i]->id); under != children.end())
+                        to_look_at.insert(to_look_at.end(), under->second.begin(), under->second.end());
                 }
                 return false;
             };

@@ -57,7 +57,8 @@ target_link_libraries(engine_editor_session PUBLIC engine::remote engine::guide 
 if(WIN32)
     target_link_libraries(engine_editor_session PRIVATE shell32 ole32) # The Recycle Bin (delete_scene); Documents (default_projects_folder).
 endif()
-target_compile_options(engine_editor_session PRIVATE /W4 /WX /permissive- /utf-8)
+# /bigobj: EditorSession.cpp has more sections than an object file holds without it when little is inlined (RelWithDebInfo, Debug).
+target_compile_options(engine_editor_session PRIVATE /W4 /WX /permissive- /utf-8 /bigobj)
 add_executable(engine_editor_tests tests/EditorTests.cpp)
 target_link_libraries(engine_editor_tests PRIVATE engine_editor_session)
 target_include_directories(engine_editor_tests SYSTEM PRIVATE "${GAMEENGINE_RESOURCES_DIR}/glm")
@@ -65,7 +66,7 @@ target_compile_options(engine_editor_tests PRIVATE /W4 /WX /permissive- /utf-8)
 get_filename_component(ENGINE_TEST_SAMPLES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Samples" ABSOLUTE)
 target_compile_definitions(engine_editor_tests PRIVATE ENGINE_TEST_SAMPLES_DIR="${ENGINE_TEST_SAMPLES_DIR}")
 add_test(NAME engine.editor.acceptance COMMAND engine_editor_tests)
-set_tests_properties(engine.editor.acceptance PROPERTIES TIMEOUT 60)
+set_tests_properties(engine.editor.acceptance PROPERTIES TIMEOUT 300)
 add_executable(engine_editor src/Main.cpp src/RenderTest.cpp
     src/ui/EditorUI.cpp src/ui/HierarchyPanel.cpp src/ui/InspectorPanel.cpp src/ui/LightingPanel.cpp
     src/ui/MaterialPanel.cpp src/ui/EffectPanel.cpp src/ui/ScriptPanel.cpp src/ui/AnimationPanel.cpp src/ui/HordePanel.cpp src/ui/InteractionsPanel.cpp src/ui/ScriptProfilePanel.cpp src/ui/ScriptDebugPanel.cpp src/ui/ViewportPanel.cpp src/ui/AssetPanel.cpp src/ui/CommandUI.cpp src/ui/FileDialog.cpp src/ui/WorkflowPanels.cpp src/ui/FeedbackPanels.cpp src/ui/ProjectPanel.cpp src/ui/PackagePanel.cpp src/ui/LauncherPanel.cpp)

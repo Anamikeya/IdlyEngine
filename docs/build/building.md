@@ -42,6 +42,7 @@ cmake -S . -B build/mingw-gcc-debug -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_
 |---|---|---|
 | `GAMEENGINE_RESOURCES_DIR` | env / `<repo>/resources` | Third-party sources |
 | `GAMEENGINE_BUILD_TESTS` | ON | Build tests and register them with CTest |
+| `GAMEENGINE_TEST_TIMEOUT_SCALE` | 1 | Every test may take this many times longer before CTest stops it |
 | `GAMEENGINE_WARNINGS_AS_ERRORS` | OFF | `/WX` / `-Werror` on engine-owned targets only |
 | `GAMEENGINE_STRICT_DEPENDENCY_LOCK` | OFF | Fail configure if a dependency is not at its locked commit |
 | `GAMEENGINE_WITH_PHYSICS` | ON | Build Box3D and `engine::physics` |
@@ -86,9 +87,15 @@ compile-checked against GNS's headers.
 `.github/workflows/ci.yml` recreates the resources directory with
 `cmake/scripts/fetch_dependencies.py`, which shallow-fetches each dependency at its locked commit.
 It then builds and tests the `windows-msvc-ci` and `windows-msvc-release` presets, plus a non-blocking
-Linux GCC job (editor targets off there: GLFW needs X11/Wayland packages and Linux is unverified). The
-workflow has been dry-run locally (same script and preset against a fresh fetch), but it has **not
-yet run on GitHub-hosted runners**.
+Linux GCC job (editor targets off there: GLFW needs X11/Wayland packages and Linux is unverified).
+
+The hosted runners have no graphics driver with OpenGL 4.1 and are slower than the PC the time limits were set on, so the
+workflow leaves out the tests labelled `gpu` and `timing` (`-LE "^(gpu|timing)$"`) and gives the others four times their
+time. Run everything on a PC before a release. When a step fails, `cmake/scripts/report_ci_failures.py` puts the errors
+and the failed tests on the run's page as annotations, readable without signing in.
+
+What the Linux job compiles can be checked on Windows with a MinGW GCC 13: configure as the job does, with
+`-DCMAKE_CXX_FLAGS=-Wa,-mbig-obj`. The Windows-only code (`lan_beacon.cpp`'s sockets, `engine_mcp`) does not build there.
 
 ## When `vcvars64.bat` stalls
 
