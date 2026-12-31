@@ -1,21 +1,25 @@
 # IdlyEngine
 
-A C++20 game engine with a 3D editor, built on Filament rendering, Box3D physics and Flecs. It ships with a playable sample game,
-the **Physics Shooter**, made entirely from data on top of the engine's reusable systems.
+A C++20 game engine for Windows and Android, made for people who build games with AI agents. An agent such as Claude Code can work in
+the open editor over MCP: build the level, write and check the scripts, run the tests and play the game. Everything it works on is
+plain text. It is built on Filament rendering, Box3D physics, Flecs, ozz-animation and Lua, and comes with a 3D editor, a standalone
+player and project templates.
 
 ![The Physics Shooter running inside the editor](docs/evidence/m4/02_arena_playing.jpg)
 
-**Status:** Windows x64 with MSVC is the built and tested platform. Linux GCC has a preset but is not verified. 616 CTest entries
-pass, along with GPU smoke tests and scripted runs that use real mouse and keyboard input. Hosted CI is set up in
-`.github/workflows/ci.yml` and runs for the first time with this repository.
+**Status:** Windows x64 with MSVC is the main platform: all 1,867 CTest entries passed there for Milestone 14, on one PC. Android
+(arm64) is cross-built from Windows; its tests last ran on a phone for Milestone 13. Linux GCC has a preset but is not verified, and
+the hosted CI in `.github/workflows/ci.yml` does not pass yet. There are no ready-made downloads: you build the engine from source.
 
 ## Contents
 
 - [What's in it](#whats-in-it)
+- [Work with an AI agent](#work-with-an-ai-agent)
 - [Build it](#build-it)
 - [Run the editor](#run-the-editor)
 - [Use the editor](#use-the-editor)
 - [Play the sample](#play-the-sample)
+- [Play and package a game](#play-and-package-a-game)
 - [Test it](#test-it)
 - [How it was built](#how-it-was-built)
 - [Known limits](#known-limits)
@@ -27,15 +31,21 @@ pass, along with GPU smoke tests and scripted runs that use real mouse and keybo
 |---|---|---|
 | Core | `Engine/Core` | Application loop, `Result` type, diagnostics |
 | ECS | `Engine/ECS` | Entity world on Flecs |
-| Scene | `Engine/Scene` | Entities and components, hierarchy, a versioned text scene format (versions 1 to 7 load) |
+| Scene | `Engine/Scene` | Entities and components, hierarchy, a versioned text scene format (versions 1 to 8 load), and instance sets that place one model many times |
 | Commands | `Engine/Commands` | `CommandBus`: every scene edit is a typed command, with named undo steps and transactions |
-| Renderer | `Engine/Renderer` | Filament renderer: PBR materials, directional, spot and point lights, shadows, image-based lighting, skybox, tone mapping, bloom, ambient occlusion, skinned meshes, particle batches, thumbnails, and the ImGui renderer |
+| Renderer | `Engine/Renderer` | Filament renderer: PBR materials, directional, spot and point lights, shadows, image-based lighting, skybox, tone mapping, bloom, ambient occlusion, skinned meshes, instancing, levels of detail, particle batches, thumbnails, and the ImGui renderer |
 | Physics | `Engine/Physics` | Box3D rigid bodies, colliders, joints, raycasts, impulses, contact, hit and sensor events, ragdolls built from a skinned model, and the bridge that keeps scene and physics in step |
-| Animation | `Engine/Animation` | Skeletons and clips on ozz-animation: sampling, crossfades, an additive layer, clip events and two-bone IK |
+| Animation | `Engine/Animation` | Skeletons and clips on ozz-animation: sampling, crossfades, an additive layer, clip events and two-bone IK. Animation graphs (`.animgraph`) with states, transitions, blend spaces and parameters |
 | Effects | `Engine/Effects` | Particle effects: `.effect` assets and a CPU simulation with bursts, looping, gravity, drag and floor bounces |
 | Assets | `Engine/Assets` | Asset database with stable IDs and `.meta` files. Importers for `.glb` (with skins and clips), `.obj`, `.png`, `.jpg`, `.tga`, `.ppm` and `.hdr`, run in the background. Unreal-style package names (`/Game/Textures/Brick`) and redirectors, resolved by a thread-safe virtual file system |
-| Gameplay | `Engine/Gameplay` | Input actions, first-person movement, weapons, damage, targets, enemies that patrol and flinch, score, pickups, win and loss rules |
-| Networking | `Engine/Networking` | Serialization, connection manager and a loopback transport. The GameNetworkingSockets backend is compile-checked only (see [Known limits](#known-limits)) |
+| Gameplay | `Engine/Gameplay` | Input for keyboard, mouse, gamepad and touch, a character mover, a third-person camera, weapons, damage, targets, enemies that patrol and flinch, score, pickups, win and loss rules. Things characters use, such as doors, chairs and drawers, from `.object` files |
+| Hordes | `Engine/Horde` | Crowds that find their way to the player, simulated as one group |
+| Scripting | `Engine/Scripting` | Sandboxed Lua 5.4: script classes with typed properties, hot reload, a script checker, a step debugger and a profiler |
+| Runtime and player | `Engine/Runtime`, `Engine/Player` | The running game, shared by the editor's Play and the standalone player `engine_player`, which can also play and test a game with no window |
+| Packaging | `Engine/Package` | Package Project: a game as one `.exe` and one `.pak`, with the files they need |
+| Networking | `Engine/Networking` | LAN multiplayer: a host, clients, replication with prediction, and finding games on the network, over GameNetworkingSockets (off by default, `GAMEENGINE_WITH_GNS`) |
+| AI agents | `Engine/Remote` | The MCP server `engine_mcp` and its 45 tools, described in [Work with an AI agent](#work-with-an-ai-agent) |
+| Android | `Engine/Android` | The Android host, touch controls and APK assembly |
 | Online services | `Engine/OnlineServices` | Online service interface and a null implementation |
 | Editor | `Engine/Editor` | The 3D editor (`engine_editor`), described below |
 
@@ -50,13 +60,13 @@ The editor's controls are modelled on Unreal Engine's:
 - **Everything can be undone.** One ordered history covers the scene, folders and materials. A drag is a single step, and
   **Window > Undo History** jumps to any step.
 - **Viewport.** Fly with the right mouse button and `W` `A` `S` `D`, orbit with Alt, pan, dolly and zoom. There are perspective and
-  orthographic views, lit, unlit and wireframe modes, a game view and camera bookmarks.
+  orthographic views, a game view and camera bookmarks.
 - **Gizmos.** Move, rotate and scale in world or local axes. Snap to the grid, the floor or a vertex. Alt+drag makes a copy. You can
   type exact amounts mid-drag, such as `x3` or `y90`. What is selected is outlined around its silhouette, as in Unreal: no box, no
   inner edges, and the outline shows even where something hides it.
 - **Panels.** The Details panel (labelled Inspector) is generated from property metadata, and editing several objects at once shows
   differing values as "Multiple Values". The Outliner (labelled Scene Hierarchy) has folders, lock, hide and filters. The Asset
-  Browser has thumbnails, and rename and move with references kept; a move leaves a redirector until **Fix Up Redirectors**, and assets can be named and typed as `/Game/...`. There is also a Material Editor, a Lighting panel, a drawer and named
+  Browser has thumbnails, and rename and move with references kept; a move leaves a redirector until **Fix Up Redirectors**, and assets can be named and typed as `/Game/...`. There is also a Material Editor, a Script Editor, a Lighting panel, a drawer and named
   layouts.
 - **Workflow.** Play, simulate, leave the player and take it back. There is a command palette (`Ctrl+Shift+P`), quick open (`Ctrl+P`)
   and a console with console variables and suggestions.
@@ -65,6 +75,46 @@ The editor's controls are modelled on Unreal Engine's:
   particle effects while they play in the viewport.
 - **Feedback.** Notices pop up in the corner, and a Message Log can be filtered by severity, with links to the objects and assets
   named. Background tasks show progress and can be cancelled. Hold `F1` for a cheat sheet of the keys that work where the mouse is.
+
+## Work with an AI agent
+
+[Build the engine](#build-it) first. Then:
+
+1. Make a project: **File > Project Browser...** in the editor, and pick a template.
+2. Turn on **Edit > Allow MCP Control**. It is off by default and is never remembered.
+3. Start Claude Code in the project's folder and approve the `gameengine` server. The template's `.mcp.json` starts it.
+4. Ask for what you want, for example "Add a platform after the corridor with a ramp up to it, and a door that opens when the player
+   comes near. Then play to the goal and show me a picture."
+
+Every new project also gets `AGENTS.md`, a guide for the agent, and `EngineApi/engine.lua`, every function a script can call.
+
+| The agent can | With |
+|---|---|
+| Ask how something is done | `guide` |
+| Look at the level and the running game | `scene_entities`, `viewport_capture`, `game_state` |
+| Build | `entity_create`, `entity_set`, `asset_assign`, `material_create` |
+| Write scripts and find mistakes in them | `script_write`, `script_check`, `debug_breakpoints` |
+| Play and test | `play`, `game_input`, `tests_run` |
+
+Each change it makes to the scene is an undo step named `MCP: ...`, so you can take it back. Files it writes, such as scripts, are not
+undo steps. All 45 tools are in [`docs/MCP.md`](docs/MCP.md). Claude Code is the client it was tried with.
+
+An agent can also work with no editor open: scenes, materials and scripts are text files, and the player checks them without a window:
+
+```powershell
+engine_player.exe --test <project> | Out-Host                      # the project's script tests
+engine_player.exe --headless <project> --capture picture.png | Out-Host   # ten seconds of play, then a picture
+```
+
+### Templates
+
+| Template | What it is |
+|---|---|
+| Blank | A floor, the sun, a sky and a camera |
+| Physics Shooter | A first-person arena with physics, ragdolls and scripts |
+| Horde | Five minutes against zombies from four spawners |
+| Third Person | A character with a camera behind it and a level of steps, slopes and crates |
+| Room | A small house where things are used: a door, a chair, a folder, a drawer, a lamp |
 
 ## Build it
 
@@ -79,15 +129,18 @@ The editor's controls are modelled on Unreal Engine's:
 ### 1. Fetch the third-party sources
 
 The dependencies are not in this repository. They are checked out at the commits pinned in
-[`cmake/DependencyLock.cmake`](cmake/DependencyLock.cmake), into a folder of your choice:
+[`cmake/DependencyLock.cmake`](cmake/DependencyLock.cmake). From the repository's folder:
 
 ```powershell
-python -I cmake/scripts/fetch_dependencies.py D:\deps\idly box3d GameNetworkingSockets flecs glm spdlog glfw imgui filament ozz-animation
-$env:GAMEENGINE_RESOURCES_DIR = 'D:\deps\idly'
+python -I cmake/scripts/fetch_dependencies.py resources box3d GameNetworkingSockets flecs glm spdlog glfw imgui filament ozz-animation lua sol2 ImGuiColorTextEdit
 ```
 
+This is what the default build needs. `--all` in place of the names fetches everything in the lock file, which LAN multiplayer and
+Android need parts of (`protobuf`, `boringssl`). To keep the sources in another folder, name it instead of `resources` and set
+`$env:GAMEENGINE_RESOURCES_DIR` to its full path.
+
 If `GAMEENGINE_RESOURCES_DIR` is not set, the build looks for `resources/` inside the repository, which `.gitignore` excludes.
-Nothing is ever written into this folder. Keep it on the **same drive** as the build folder, because Filament needs relative paths
+The build never writes into this folder. Keep it on the **same drive** as the build folder, because Filament needs relative paths
 between them.
 
 | Dependency | License | Used for |
@@ -99,10 +152,10 @@ between them.
 | Dear ImGui (docking) | MIT | Editor UI |
 | GLM | MIT | Math |
 | spdlog | MIT | Logging |
-| ozz-animation | MIT | Skeletal animation (Milestone 5) |
-| Lua 5.4 and sol2 | MIT | Scripts (Milestone 6) |
-| ImGuiColorTextEdit (goossens' fork) | MIT | The Script Editor (Milestone 6) |
-| GameNetworkingSockets | BSD-style | Networking backend, headers only for now |
+| ozz-animation | MIT | Skeletal animation |
+| Lua 5.4 and sol2 | MIT | Scripts |
+| ImGuiColorTextEdit (goossens' fork) | MIT | The Script Editor |
+| GameNetworkingSockets | BSD-style | LAN multiplayer; the default build uses only its headers |
 
 The full list, with commits, is in [`docs/build/dependencies.md`](docs/build/dependencies.md).
 
@@ -123,15 +176,17 @@ From a **Developer PowerShell for VS 2022**, run the commands directly. From any
 | `windows-msvc-release` | Release | Use this one to run the editor and the sample |
 | `windows-msvc-ci` | RelWithDebInfo | Warnings are errors on engine targets, and dependencies must be at their pinned commits |
 | `linux-gcc-debug` | Debug | Authored, not verified. The editor is off |
+| `android-arm64-release` | Release | The Android cross build; see [Android](#android) |
 
 | Option | Default | Meaning |
 |---|---|---|
 | `GAMEENGINE_BUILD_EDITOR` | ON | Build GLFW, ImGui, Filament and the editor |
 | `GAMEENGINE_WITH_PHYSICS` | ON | Build Box3D and the physics module |
 | `GAMEENGINE_WITH_ANIMATION` | ON | Build ozz-animation. Needs CMake 3.30 |
+| `GAMEENGINE_WITH_SCRIPTING` | ON | Build Lua and the scripting module |
 | `GAMEENGINE_BUILD_TESTS` | ON | Build the tests and register them with CTest |
 | `GAMEENGINE_WARNINGS_AS_ERRORS` | OFF | Treat warnings as errors on engine targets only |
-| `GAMEENGINE_WITH_GNS` | OFF | Build GameNetworkingSockets. Needs protobuf |
+| `GAMEENGINE_WITH_GNS` | OFF | Build LAN multiplayer and the game Dead Signal. Needs `protobuf` in the dependencies folder |
 
 Build troubleshooting, including what to do when `vcvars64.bat` hangs and the Filament-specific rules, is in
 [`docs/build/building.md`](docs/build/building.md).
@@ -146,10 +201,11 @@ build\windows-msvc-release\bin\engine_editor.exe --sample
 
 | Option | What it does |
 |---|---|
-| (none) | Opens an untitled scene with one cube, and uses the current folder as the project |
+| (none) | Opens the Project Browser: recent projects, and new ones from templates |
 | `--sample` | Opens the Physics Shooter sample |
-| `--project <folder>` | Uses this folder as the project |
+| `--project <folder>` | Opens this project and its start scene |
 | `--scene <file>` | Loads this scene at the start |
+| `--mcp` | Allows MCP control from the start |
 | `--config-dir <folder>` | Keeps settings here instead of `%APPDATA%\GameEngine\` |
 | `--smoke` | GPU smoke test: opens a window for a few seconds and checks what was drawn |
 | `--screenshot <file.ppm>` | Saves the whole window with the default layout after about four seconds, then quits. `--select <entity name>` and `--panel <panel title>` choose what it shows |
@@ -233,6 +289,28 @@ a generator script. Its textures, HDR sky and model are CC0, listed in
 [`ASSET_LICENSES.md`](Samples/PhysicsShooter/ASSET_LICENSES.md). The sample opens from the source tree, so to experiment, copy the
 folder and open the copy with `--project <copy> --scene <copy>\physics_shooter.scene`.
 
+## Play and package a game
+
+`engine_player` plays a project outside the editor, with a start screen, a pause menu and settings:
+
+```powershell
+build\windows-msvc-release\bin\engine_player.exe --project <project>
+```
+
+**File > Package Project...** in the editor, or `engine_editor.exe --package <project> <folder>`, writes the game as an `.exe` and a
+`.pak` with the files they need. More is in [`docs/PLAYER.md`](docs/PLAYER.md).
+
+### Android
+
+The Android build is a cross build on Windows. It needs the Android SDK with NDK 29, and a finished Windows build with
+`GAMEENGINE_WITH_GNS=ON`, whose tools it uses. It makes APKs of the games in this repository, signed with a debug key only. The commands
+are in [`CLAUDE.md`](CLAUDE.md), "Build (Android)".
+
+### Dead Signal
+
+[`Games/DeadSignal`](Games/DeadSignal) is a zombie game for one to four players on a local network, on Windows and Android. It is built
+when `GAMEENGINE_WITH_GNS` is on. Playing on four phones over Wi-Fi has not been tried.
+
 ## Test it
 
 ```powershell
@@ -241,7 +319,7 @@ folder and open the copy with `--project <copy> --scene <copy>\physics_shooter.s
 ./cmake/scripts/dev-shell.ps1 ctest --preset windows-msvc-debug -L smoke     # headless smoke tests
 ```
 
-There are **603 CTest entries**, covering physics and ragdolls, the scene bridge, animation, particles, Lua scripting, gameplay, assets and package names, networking,
+There are **1,867 CTest entries** with `GAMEENGINE_WITH_GNS` on (Milestone 14), covering physics and ragdolls, the scene bridge, animation, particles, Lua scripting, gameplay, interactions, hordes, packaging, the player, the MCP tools, assets and package names, networking,
 online services, the core, the renderer snapshot and the editor. The editor tests run without a window: the commands, the viewport camera, the panels, the workflow
 and the feedback. Each test case runs in its own process. The test framework in `Tests/Framework` has no third-party dependencies.
 
@@ -272,28 +350,35 @@ The engine was built in milestones. Each one has a plan, a report and saved evid
 | Milestone 4 | PBR materials, lighting, shadows, IBL, a Material Editor, gameplay systems and the Physics Shooter sample. 207 tests | [`MILESTONE_4_REPORT.md`](docs/MILESTONE_4_REPORT.md) |
 | Editor UX, phases 1 to 5 | The Unreal-style editor: command registry, rebinding, undo history, viewport feel, generated panels, Play, Simulate and Eject, palette and console, toasts, log and background tasks. 409 tests | [`EDITOR_UX_PLAN.md`](docs/EDITOR_UX_PLAN.md) |
 | Milestone 5 | Characters and effects: ozz-animation, skinned models, animators, clip events, bone attachments, ragdolls and debris, particles and the Effect Editor, enemies in the sample, performance runs; then package names, redirectors and a silhouette selection outline. 555 tests | [`MILESTONE_5_REPORT.md`](docs/MILESTONE_5_REPORT.md) |
+| Milestone 6 | Lua scripting: a sandbox, script classes with typed properties, the Script Editor and hot reload | [`MILESTONE_6_REPORT.md`](docs/MILESTONE_6_REPORT.md) |
+| Milestone 7 | The standalone player and Package Project | [`MILESTONE_7_REPORT.md`](docs/MILESTONE_7_REPORT.md) |
+| Milestone 8 | The Android build, LAN multiplayer and Dead Signal | [`MILESTONE_8_REPORT.md`](docs/MILESTONE_8_REPORT.md) |
+| Milestone 9 | Templates, the Project Browser and hordes | [`MILESTONE_9_REPORT.md`](docs/MILESTONE_9_REPORT.md) |
+| Milestone 10 | The MCP server, the headless player, the character mover, the third-person camera and the Third Person template | [`MILESTONE_10_REPORT.md`](docs/MILESTONE_10_REPORT.md) |
+| Milestone 11 | Animation graphs, drawing between ticks and touch controls for any game | [`MILESTONE_11_REPORT.md`](docs/MILESTONE_11_REPORT.md) |
+| Milestone 12 | Large levels: instance sets, levels of detail and horde navigation | [`MILESTONE_12_REPORT.md`](docs/MILESTONE_12_REPORT.md) |
+| Milestone 13 | Script tools: a profiler, a checker and a step debugger | [`MILESTONE_13_REPORT.md`](docs/MILESTONE_13_REPORT.md) |
+| Milestone 14 | Things characters use, the Room template, script tests, guides for agents and compressed textures. Its phone measurements are still open | [`MILESTONE_14_REPORT.md`](docs/MILESTONE_14_REPORT.md) |
 
 Design notes are in [`docs/architecture`](docs/architecture). For example, `006-scene-format.md` describes the scene file, and
 `008-editor-ux.md` explains how to add a command or an inspectable property.
 
 ## Known limits
 
-- **Windows only so far.** The Linux preset is not verified, and there are no mobile or console builds.
-- **No multiplayer yet.** GameNetworkingSockets needs protobuf, which isn't provided yet, so only the loopback transport works.
-- **Panels can't be dragged out into separate OS windows.** They float inside the main window. Separate windows are the next planned
-  editor feature.
-- **The editor isn't relocatable.** It loads its compiled materials from the build folder.
+- **No downloads yet,** and one PC. The engine has not been tried on other PCs or graphics cards, and Linux is not verified.
+- **Multiplayer is for local networks only,** and hordes are not networked.
+- **Android needs care with graphics.** Large levels reach 30 fps on the test phone only without shadows.
+- **Panels can't be dragged out into separate OS windows.** They float inside the main window.
+- **The editor isn't packaged.** Run it from the build folder, where its compiled materials are. Packaged games stand alone.
 - **Some work still runs on the main thread:** saving and loading a scene, adding a finished import, and reading material thumbnails.
   The import progress bar shows that an import is running, not how far along it is.
-- **Large scenes are slow to edit.** One drag step takes about 32 ms in a 10,000-entity scene.
-- **Animation is basic.** There are no blend trees or state machines, and one additive layer per character. Foot IK does not
-  follow the ground, and a ragdoll can't blend back into animation. `.gltf` files must be re-exported as `.glb`.
+- **Dragging in very large scenes is slow.** A frame took about 37 ms with 20,000 separate entities. Instance sets are much faster.
+- **There is no unlit or wireframe view yet.** Their commands are listed but can't be run.
+- **Animation has gaps.** Fingers don't close round what a hand holds, foot IK does not follow the ground, and a ragdoll can't blend back
+  into animation. `.gltf` files must be re-exported as `.glb`.
 - **Particles run on the CPU,** on the main thread, and are unlit.
-- **Enemies only patrol.** They don't see, chase or attack the player.
-- **No scripting yet.** Game behaviors are C++ with number settings. Scripting is the next milestone.
+- **The shooter's enemies only patrol.** They don't see, chase or attack the player. Hordes do chase and attack.
 - **Mouse gestures can't be rebound yet,** only keys.
-- **The sample was played by a script, not tested by people.** Its controls and rules work, but its feel and difficulty haven't had
-  human playtesting.
 
 Each milestone report and plan phase lists what was not verified, in full.
 
@@ -303,6 +388,12 @@ Each milestone report and plan phase lists what was not verified, in full.
 |---|---|
 | [`docs/EDITOR_GUIDE.md`](docs/EDITOR_GUIDE.md) | How to use the editor |
 | [`docs/EDITOR_SHORTCUTS.md`](docs/EDITOR_SHORTCUTS.md) | Every command and its keys |
+| [`docs/MCP.md`](docs/MCP.md) | Working in the editor with an AI agent: setup and every tool |
+| [`docs/SCRIPTING.md`](docs/SCRIPTING.md) | Lua scripts |
+| [`docs/SCRIPT_TESTS.md`](docs/SCRIPT_TESTS.md) | Tests for a game, in plain text |
+| [`docs/INTERACTIONS.md`](docs/INTERACTIONS.md) | Things characters use, and how to make one |
+| [`docs/PLAYER.md`](docs/PLAYER.md) | The player, input, packaging and playing without a window |
+| [`docs/ENGINE_FEATURES.md`](docs/ENGINE_FEATURES.md) | Every feature, by area and milestone |
 | [`docs/build/building.md`](docs/build/building.md) | Building, presets, options, troubleshooting |
 | [`docs/build/dependencies.md`](docs/build/dependencies.md) | Third-party audit, pinned commits, licenses |
 | [`docs/testing/README.md`](docs/testing/README.md) | Test suites, labels, the framework, real-input runs |
